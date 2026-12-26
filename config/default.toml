@@ -1,6 +1,27 @@
 [application]
-name = "HyperUI 2.0"
+name = "HyperUI"
+# Keep true to float safely beside the Windows taskbar without hiding it.
+safe_try_mode = true
 
-[window]
-width = 1100.0
-height = 720.0
+[bar]
+# "bottom" or "top"
+position = "bottom"
+height = 46.0
+edge_margin = 12.0
+island_gap = 10.0
+corner_radius = 16.0
+
+[theme]
+# "auto", "dark", or "light"
+mode = "auto"
+wallpaper_adaptive = true
+
+[islands]
+show_apps = true
+show_pill = true
+show_stats = true
+show_clock = true
+
+[motion]
+# "spring", "calm", or "instant"
+style = "spring"

@@ -1,0 +1,13 @@
+[package]
+name = "hyper-core"
+version = "0.2.0"
+edition = "2021"
+rust-version = "1.80"
+description = "Platform-independent shell state, settings, CLI, and island layout for HyperUI"
+license = "UNLICENSED"
+
+[dependencies]
+hyper-motion = { path = "../hyper-motion" }
+hyper-shapes = { path = "../hyper-shapes" }
+serde = { version = "1.0", features = ["derive"] }
+toml = "0.8"

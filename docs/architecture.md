@@ -1,40 +1,28 @@
-# Initial architecture
+# HyperUI Architecture
 
-## Layers
+HyperUI is structured as a modular Rust workspace inspired by native Windows 11 compositor shells: pure logic and layout stay completely independent of Win32, while platform integration and layered glass rendering live in dedicated crates.
 
-- Application shell (app.rs): owns the event loop and top-level window lifecycle.
-- Configuration (config.rs): loads typed settings and provides defaults.
-- Platform (platform/): isolates operating-system-specific integration.
-- Renderer (renderer/): owns the rendering boundary; no graphics API is committed yet.
-- Feature modules (modules/): future dock, launcher, widgets, wallpaper, and media controls.
-- Motion core (crates/hyper-motion): pure Rust scalar spring solver, independent of the shell and Windows APIs.
+## Design rules
 
-## Motion core
+1. **The taskbar is always safe.** `--try` mode (enabled by default in `config/default.toml`) never touches the Windows taskbar. Any future taskbar hiding goes through `hyper_platform::TaskbarGuard`, which unconditionally restores `Shell_TrayWnd` on drop.
+2. **Sleep when idle.** The shell blocks in Win32 `GetMessageW`. The animation timer only runs while `hyper-motion` springs are active, and stops as soon as they settle.
+3. **Pure logic lives in `hyper-core` and `hyper-shapes`.** Everything that does not require Windows (layout, hit-testing, pill state, palette generation, config/CLI parsing) is pure Rust and unit-tested.
+4. **No injection or system file changes.** HyperUI uses documented Win32/DWM APIs only.
 
-The first reusable crate models a damped second-order system using closed-form
-transitions for underdamped, critically damped, and overdamped behavior. A
-retarget operation preserves the current position and velocity. The crate
-accepts elapsed time rather than assuming a fixed frame rate.
+## Crates
 
-The motion crate does not own a clock, event loop, renderer, or platform
-integration. The shell or future animation scheduler is responsible for
-deciding when to sample and advance motion.
-
-## Initial milestone
-
-The bootstrap opens a native window, loads configuration defaults,
-initializes structured logging, and exposes clean module boundaries. It is
-not yet a desktop shell replacement and does not modify Explorer, the taskbar,
-wallpaper, or system settings.
+| Crate | Responsibility | Windows APIs? |
+|---|---|---|
+| `hyper-motion` | Frame-rate-independent closed-form damped springs | No |
+| `hyper-shapes` | Premultiplied BGRA color blending, wallpaper-adaptive `GlassPalette`, `Rect`/`Point` geometry | No |
+| `hyper-core` | TOML `Settings`, `LaunchOptions` CLI, centered floating `BarLayout`, `ShellState` | No |
+| `hyper-platform` | Primary monitor bounds, visible window enumeration, CPU/RAM stats, local clock, DWM accent color, `TaskbarGuard` | Yes (`windows-sys`) |
+| `hyper-compose` | Anti-aliased SDF glass rasterizer (`GlassCanvas`), HUD scene renderer, native Win32 `WS_EX_LAYERED` overlay host | Yes (`windows-sys`) |
+| `hyperui` (root) | CLI dispatch, logging, and wiring `hyper-core` + `hyper-compose` | No |
 
 ## Planned milestones
 
-1. Bootstrap: native window lifecycle, configuration, logging, and module boundaries.
-2. Motion and UI primitives: animation scheduling, layout, input routing, and reusable components.
-3. Rendering: select and integrate the Windows rendering backend; validate frame pacing and resize behavior.
-4. Desktop modules: implement individual features behind independent interfaces.
-5. Persistence and polish: settings UI, safe migration, diagnostics, packaging, and update flow.
-
-Graphics API selection is intentionally deferred until the rendering milestone
-so it can be evaluated against actual UI requirements and Windows compatibility
-targets.
+1. **v0.2 (current):** Multi-crate workspace, floating glass bar with modular islands (`apps`, `pill`, `stats`, `clock`), spring-animated Home panel, wallpaper-adaptive palette, and safe `--try` mode.
+2. **v0.3:** DirectComposition / DWM live-backdrop glass backend, multi-monitor support, app icons + live DWM window thumbnails, and drag-to-reorder islands.
+3. **v0.4:** Pill modules (media controls, timer, clipboard stash, notifications) and Start/search launcher.
+4. **v0.5:** Quick settings panel, Alt+Tab live window switcher, and in-app settings UI.
