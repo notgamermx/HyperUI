@@ -1,0 +1,6 @@
+[application]
+name = "HyperUI 2.0"
+
+[window]
+width = 1100.0
+height = 720.0
