@@ -1,5 +1,5 @@
 use anyhow::Result;
-use tracing::{info, warn};
+use tracing::{error, info};
 use winit::{
     application::ApplicationHandler,
     event::WindowEvent,
@@ -10,9 +10,11 @@ use winit::{
 use crate::{config::Settings, platform, renderer};
 
 pub fn run(settings: Settings) -> Result<()> {
+    info!("Creating HyperUI event loop");
     let event_loop = EventLoop::new()?;
     let mut application = HyperUiApp::new(settings);
     event_loop.run_app(&mut application)?;
+    info!("HyperUI event loop exited");
     Ok(())
 }
 
@@ -33,8 +35,10 @@ impl ApplicationHandler for HyperUiApp {
             return;
         }
 
+        info!("Creating the main HyperUI window");
         let attributes = Window::default_attributes()
             .with_title(&self.settings.application.name)
+            .with_visible(true)
             .with_inner_size(winit::dpi::LogicalSize::new(
                 self.settings.window.width,
                 self.settings.window.height,
@@ -44,11 +48,22 @@ impl ApplicationHandler for HyperUiApp {
             Ok(window) => {
                 platform::initialize_window(&window);
                 renderer::on_window_created(window.inner_size());
-                info!("HyperUI window created");
+
+                // Explicitly show, focus, and request the first frame.
+                window.set_visible(true);
+                window.focus_window();
+                window.request_redraw();
+
+                info!(
+                    window_id = ?window.id(),
+                    width = window.inner_size().width,
+                    height = window.inner_size().height,
+                    "HyperUI main window is visible"
+                );
                 self.window = Some(window);
             }
             Err(error) => {
-                warn!(%error, "Unable to create the HyperUI window");
+                error!(%error, "Failed to create the HyperUI main window");
                 event_loop.exit();
             }
         }
@@ -70,10 +85,13 @@ impl ApplicationHandler for HyperUiApp {
 
         match event {
             WindowEvent::CloseRequested => {
-                info!("Close requested");
+                info!("HyperUI close requested");
                 event_loop.exit();
             }
-            WindowEvent::Resized(size) => renderer::on_resize(size),
+            WindowEvent::Resized(size) => {
+                renderer::on_resize(size);
+                window.request_redraw();
+            }
             WindowEvent::RedrawRequested => renderer::draw_placeholder(),
             _ => {}
         }
