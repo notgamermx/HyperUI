@@ -2,7 +2,7 @@ use anyhow::{Context, Result};
 use serde::Deserialize;
 use std::{fs, path::PathBuf};
 
-#[derive(Debug, Clone, Deserialize)]
+#[derive(Debug, Clone, Deserialize, Default)]
 #[serde(default)]
 pub struct Settings {
     pub application: ApplicationSettings,
@@ -22,14 +22,6 @@ pub struct WindowSettings {
     pub height: f64,
 }
 
-impl Default for Settings {
-    fn default() -> Self {
-        Self {
-            application: ApplicationSettings::default(),
-            window: WindowSettings::default(),
-        }
-    }
-}
 
 impl Default for ApplicationSettings {
     fn default() -> Self {
