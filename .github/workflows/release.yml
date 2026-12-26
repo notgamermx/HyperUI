@@ -9,7 +9,7 @@ on:
       version:
         description: "Semantic version to publish (without the v prefix)"
         required: true
-        default: "0.1.0"
+        default: "0.2.0"
         type: string
 
 permissions:
@@ -33,19 +33,30 @@ jobs:
           if ("v$version" -ne $tag) {
             throw "Tag $tag does not match Cargo.toml version v$version"
           }
+      - name: Run workspace tests
+        run: cargo test --workspace
       - name: Build release binary
         run: cargo build --release -p hyperui
-      - name: Package portable Windows build
+      - name: Package portable Windows build and checksums
         shell: pwsh
         run: |
           $version = (Select-String -Path Cargo.toml -Pattern '^version = "([^"]+)"' | Select-Object -First 1).Matches.Groups[1].Value
-          Compress-Archive -Path target/release/hyperui.exe, config, README.md, THIRD_PARTY_NOTICES.md -DestinationPath "HyperUI-$version-windows-x64.zip" -Force
+          $zipName = "HyperUI-$version-windows-x64.zip"
+          Compress-Archive -Path target/release/hyperui.exe, config, README.md, CHANGELOG.md, THIRD_PARTY_NOTICES.md -DestinationPath $zipName -Force
+          $zipHash = (Get-FileHash -Path $zipName -Algorithm SHA256).Hash.ToLower()
+          $exeHash = (Get-FileHash -Path target/release/hyperui.exe -Algorithm SHA256).Hash.ToLower()
+          @(
+            "$zipHash  $zipName"
+            "$exeHash  hyperui.exe"
+          ) | Set-Content -Path "HyperUI-$version-windows-x64.sha256" -Encoding utf8
       - name: Publish GitHub release
         uses: softprops/action-gh-release@v3
         with:
-          tag_name: ${{ github.event_name == 'workflow_dispatch' && format('v{0}', inputs.version) || github.ref_name }}
-          target_commitish: ${{ github.sha }}
+          tag_name: ${{ env.RELEASE_TAG }}
+          name: HyperUI ${{ env.RELEASE_TAG }}
           generate_release_notes: true
           files: |
             HyperUI-*-windows-x64.zip
+            HyperUI-*-windows-x64.sha256
+            target/release/hyperui.exe
             CHANGELOG.md
