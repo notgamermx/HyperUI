@@ -2,7 +2,7 @@
 
 A floating glass bar, home panel, Start menu, Quick Settings, and live Alt+Tab window switcher for Windows 11, written in Rust and drawn directly by the Windows Compositor.
 
-Based on [Smooth](https://github.com/fursonek/smooth) (GPL-3.0 / MIT-or-Apache-2.0).
+(GPL-3.0 / MIT-or-Apache-2.0).
 
 ## Highlights
 
