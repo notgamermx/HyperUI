@@ -2,7 +2,7 @@
 
 A native Windows desktop customization platform, being rebuilt from the ground up in Rust.
 
-> **Status:** Bootstrap / early development. This repository currently contains the application foundation, not a complete desktop customization suite.
+> **Status:** Early development. Version 0.1.0 establishes the application bootstrap and the first reusable motion primitive; it is not a complete desktop customization suite.
 
 ## Project direction
 
@@ -12,23 +12,20 @@ HyperUI is intended to grow into a modular desktop environment for Windows 10 an
 - A rendering abstraction, with a path toward GPU-accelerated Windows rendering.
 - Reusable UI components and animation primitives.
 - Theme and configuration management.
-- Independent modules for features such as a dock, launcher, widgets, wallpaper controls, and music controls.
+- Independent modules for a dock, launcher, widgets, wallpaper controls, and music controls.
 - Persistent settings and structured diagnostics.
 
-The first milestone deliberately focuses on a small, understandable foundation. Features will be added incrementally rather than shipping a large, tightly coupled application.
+## Current foundation
 
-## Technology
-
-- **Language:** Rust (stable)
-- **Windowing:** `winit`
-- **Configuration:** TOML
-- **Logging:** `tracing` and `tracing-subscriber`
-
-The renderer is intentionally abstracted from the application shell. A dedicated Windows GPU backend can be introduced without making every UI module depend on a graphics API.
+- **Application:** Rust + `winit` native window bootstrap.
+- **Configuration:** TOML.
+- **Diagnostics:** `tracing`.
+- **Motion:** `hyper-motion`, an independent scalar damped-spring crate.
+- **Renderer:** abstraction boundary only; no Direct2D, DirectComposition, DirectX, Vulkan, or OpenGL backend has been selected or implemented.
 
 ## Requirements
 
-- Rust stable toolchain
+- Rust stable toolchain (MSRV: 1.80)
 - Cargo
 - Windows 10 or Windows 11 for the intended desktop target
 
@@ -38,38 +35,41 @@ The renderer is intentionally abstracted from the application shell. A dedicated
 cargo run
 ```
 
-Run checks:
+Run the workspace checks:
 
 ```powershell
 cargo fmt --check
-cargo check
+cargo test --workspace
+cargo clippy --workspace --all-targets -- -D warnings
 ```
 
 ## Project layout
 
 ```text
+crates/
+  hyper-motion/    Independent spring solver
 src/
-  app.rs          Application lifecycle
-  config.rs       TOML configuration and defaults
-  logging.rs      Structured logging setup
-  main.rs         Entry point
-  platform/       Platform-specific integration boundary
-  renderer/       Rendering abstraction boundary
-  modules/        Future desktop feature modules
+  app.rs            Application lifecycle
+  config.rs         TOML configuration
+  logging.rs        Structured logging
+  main.rs           Entry point
+  platform/         Platform integration boundary
+  renderer/         Rendering abstraction boundary
+  modules/          Future desktop modules
 config/
-  default.toml    Default application settings
+  default.toml      Default settings
 docs/
-  architecture.md Initial architecture notes
+  architecture.md   Architecture notes
 ```
 
 ## Development principles
 
-1. Keep the core independent from individual desktop features.
+1. Keep core logic independent from desktop features and Windows APIs.
 2. Keep platform APIs behind explicit platform modules.
-3. Keep rendering replaceable; avoid coupling widgets to a specific graphics backend.
-4. Make configuration changes safe and predictable.
-5. Prefer small, reviewable milestones with working builds.
+3. Keep rendering replaceable; avoid coupling widgets to a graphics API.
+4. Preserve motion continuity when animation targets change.
+5. Prefer small, testable milestones.
 
 ## License
 
-No license has been selected yet. Until one is added, the source is not granted an open-source license by default.
+The repository currently has no selected open-source license. Until a license is added, no general permission to reuse or redistribute its source is granted. The same applies to the `hyper-motion` crate.
