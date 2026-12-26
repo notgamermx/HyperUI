@@ -34,13 +34,13 @@ pub fn render_bar_scene(
 
     // 2. Draw each floating glass island.
     for island in &layout.islands {
-        let is_hovered = match (island.kind, state.hovered) {
+        let is_hovered = matches!(
+            (island.kind, state.hovered),
             (IslandKind::Pill, BarHit::Pill)
-            | (IslandKind::Stats, BarHit::Stats)
-            | (IslandKind::Clock, BarHit::Clock) => true,
-            (IslandKind::Apps, BarHit::App(_)) => true,
-            _ => false,
-        };
+                | (IslandKind::Stats, BarHit::Stats)
+                | (IslandKind::Clock, BarHit::Clock)
+                | (IslandKind::Apps, BarHit::App(_))
+        );
 
         canvas.draw_glass_surface(island.rect, island.corner_radius, palette, is_hovered);
 

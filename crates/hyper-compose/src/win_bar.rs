@@ -339,10 +339,10 @@ fn present_layered(hwnd: HWND, origin_x: i32, origin_y: i32, canvas: &GlassCanva
             copy_nonoverlapping(
                 canvas.pixels().as_ptr() as *const u8,
                 bits as *mut u8,
-                canvas.pixels().len() * size_of::<u32>(),
+                std::mem::size_of_val(canvas.pixels()),
             );
 
-            let old_obj = SelectObject(mem_dc, dib as *mut c_void);
+            let old_obj = SelectObject(mem_dc, dib);
             let pt_dst = POINT {
                 x: origin_x,
                 y: origin_y,
@@ -372,7 +372,7 @@ fn present_layered(hwnd: HWND, origin_x: i32, origin_y: i32, canvas: &GlassCanva
             );
 
             SelectObject(mem_dc, old_obj);
-            DeleteObject(dib as *mut c_void);
+            DeleteObject(dib);
         }
 
         DeleteDC(mem_dc);
