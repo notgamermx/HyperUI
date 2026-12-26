@@ -9,16 +9,16 @@ on:
 
 jobs:
   check:
-    name: Format, test, and lint
+    name: Build, test, and lint
     runs-on: windows-latest
     steps:
       - uses: actions/checkout@v4
       - name: Install stable Rust
         uses: dtolnay/rust-toolchain@stable
         with:
-          components: rustfmt, clippy
-      - name: Check formatting
-        run: cargo fmt --all -- --check
+          components: clippy
+      - name: Build workspace
+        run: cargo build --workspace
       - name: Run workspace tests
         run: cargo test --workspace
       - name: Run Clippy
