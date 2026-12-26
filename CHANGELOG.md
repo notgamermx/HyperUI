@@ -1,25 +1,19 @@
 # Changelog
 
+## 0.3.0 - 2026-12-26
+
+Full Windows 11 Compositor glass shell powered by Smooth's 6-crate architecture (`motion`, `shapes`, `compose`, `core`, `platform`, `shell`).
+
+- Replace the software DIB prototype with real `Windows.UI.Composition` live-blur glass (`HostBackdropBrush` + Direct2D Gaussian blur & saturation), soft `DropShadow`s, and Direct2D/DirectWrite `Segoe UI Variable` typography.
+- Add full floating glass islands (apps with real icons & live DWM previews, date/weather, CPU/RAM/disk/network, AI plan limits, GitHub activity, screen time, wallpaper).
+- Add the central morphing pill (music + sound wave, timer, focus mode, stash, to-do list, notifications, calendar, screenshot annotation).
+- Add Start & search, live Alt+Tab switcher, Win+V clipboard history, Quick Settings, wallpaper-adaptive dark/light themes, and `--try` safe mode.
+- Rebrand binary, metadata, and self-updater to `HyperUI` (`notgamermx/HyperUI` / `hyperui.exe`) under GPL-3.0 with full upstream Smooth attribution.
+
 ## 0.2.0 - 2026-12-26
 
-Smooth-inspired floating glass bar milestone for Windows 11.
-
-- Restructure workspace into modular crates: `hyper-motion`, `hyper-shapes`, `hyper-core`, `hyper-platform`, and `hyper-compose`.
-- Replace the `winit` placeholder window with a native Win32 `WS_EX_LAYERED` floating glass bar that sleeps in `GetMessageW` when idle and passes clicks through gaps between islands.
-- Add floating glass islands for running apps, central morphing pill, live CPU/RAM meters, and local clock/date.
-- Animate the central pill's Home panel expansion using `hyper-motion` closed-form damped springs.
-- Add wallpaper-adaptive dark/light glass palettes sourced from Windows DWM colorization.
-- Add `--try` safe mode (enabled by default in `config/default.toml`) so the bar floats cleanly beside the Windows taskbar without hiding or modifying it, plus an RAII `TaskbarGuard`.
+Initial floating bar prototype with modular crates and software SDF glass rendering.
 
 ## 0.1.0 - 2026-12-26
 
-Initial public development milestone.
-
-- Establish the Rust application bootstrap for Windows.
-- Add the independent `hyper-motion` crate.
-- Implement closed-form underdamped, critically damped, and overdamped spring transitions.
-- Preserve position and velocity when retargeting a spring.
-- Add unit tests for solver regimes, time-step partitioning, retargeting, snapping, and input validation.
-- Document current renderer limitations and project status.
-
-This release is an early developer foundation, not a finished desktop customization application.
+Initial Rust application bootstrap and `hyper-motion` spring solver.

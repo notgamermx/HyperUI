@@ -1,13 +1,13 @@
-# Third-party and design references
+# Third-Party Notices
 
 ## Smooth
 
-- Project: https://github.com/fursonek/smooth
-- Reviewed component: `crates/motion`
-- Upstream component license: MIT OR Apache-2.0, as declared in its crate manifest.
-- Use in HyperUI: architectural and behavioral reference only for this milestone. No Smooth source files, copied functions, comments, or code fragments were incorporated into `hyper-motion`.
-- HyperUI implementation: independently authored scalar damped-oscillator solver and API.
+HyperUI is based on and incorporates the Windows 11 shell architecture and crates from **Smooth**:
 
-The Smooth application and its other GPL-3.0-only portions are not included in HyperUI.
+- Upstream project: https://github.com/fursonek/smooth
+- Copyright: Smooth contributors
+- License:
+  - `crates/motion`, `crates/shapes`, `crates/compose`: dual-licensed under **MIT OR Apache-2.0**
+  - `crates/core`, `crates/platform`, `crates/shell`: licensed under **GNU General Public License v3.0 (GPL-3.0-only)** — see [LICENSE](LICENSE)
 
-This note records design provenance; it is not a substitute for license review when adding third-party source or dependencies in future releases.
+Weather data (when enabled by the user) is provided by Open-Meteo (CC BY 4.0).
