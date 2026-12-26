@@ -5,13 +5,13 @@ use hyper_core::{AppEntry, SystemStats};
 use hyper_shapes::Rgba;
 use std::mem::{size_of, zeroed};
 use windows_sys::Win32::{
-    Foundation::{BOOL, FILETIME, HWND, LPARAM, POINT, TRUE},
+    Foundation::{BOOL, FILETIME, HWND, LPARAM, POINT, SYSTEMTIME, TRUE},
     Graphics::{
         Dwm::DwmGetColorizationColor,
         Gdi::{GetMonitorInfoW, MonitorFromPoint, MONITORINFO, MONITOR_DEFAULTTOPRIMARY},
     },
     System::{
-        SystemInformation::{GetLocalTime, GlobalMemoryStatusEx, MEMORYSTATUSEX, SYSTEMTIME},
+        SystemInformation::{GetLocalTime, GlobalMemoryStatusEx, MEMORYSTATUSEX},
         Threading::GetSystemTimes,
     },
     UI::WindowsAndMessaging::{
