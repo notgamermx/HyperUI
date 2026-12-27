@@ -1,5 +1,14 @@
 # Changelog
 
+## 0.4.0 - 2026-12-27
+
+Caelestia-inspired visual redesign, optional Glassy install preset, and background auto-hide controls.
+
+- Add **Caelestia** tonal surface style (default) with wallpaper-tinted Material You containers, tinted rims, and accent hover glows, alongside **Glassy** frosted live-blur mode.
+- Add **Glassy** as a first-run setup option in the welcome wizard and via CLI (`hyperui.exe --install --glassy`), plus live switching in **Settings → Appearance** and the bar right-click menu.
+- Replace the brand mark with HyperUI's new orbital-ring emblem and refine the bar with a tonal clock/date capsule, focused app highlight pill, live media progress bar, and accent-harmonized system gauges.
+- Add one-click background auto-hide and Windows taskbar hiding toggles in the welcome wizard, Quick Settings (`Auto-hide` tile), bar right-click menu, and **Settings → Bar**.
+
 ## 0.3.0 - 2026-12-26
 
 Full Windows 11 Compositor glass shell powered by Smooth's 6-crate architecture (`motion`, `shapes`, `compose`, `core`, `platform`, `shell`).
