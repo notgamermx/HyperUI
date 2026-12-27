@@ -5,7 +5,7 @@ use smooth_compose::painter::Shared;
 use smooth_compose::Align;
 use smooth_core::agents::Phase;
 use smooth_core::color::{Color, Palette};
-use smooth_core::config::{Ai, Count, Detail, DiskShows, Island};
+use smooth_core::config::{Ai, Count, Detail, DiskShows, Island, Surface};
 use smooth_core::date::{countdown, minutes, span, Date};
 use smooth_core::feeds::Sky;
 use smooth_core::i18n::{plural, tr, weekday_short};
@@ -181,7 +181,7 @@ fn gauge(f: &mut Flow, v: f32, glyph: char) {
     let c = f.c;
     f.add(24.0, |ui, r| {
         ui.p.ring(r.cx(), r.cy(), 11.0, 2.4, v, load_color(&c, v), c.track);
-        ui.p.icon(glyph, r, 10.0, c.dim);
+        ui.p.icon(glyph, r, 10.0, c.accent.mix(c.text, 0.35));
     });
 }
 
@@ -305,12 +305,28 @@ fn island(f: &mut Flow, st: &State, ctx: Ctx, i: Island) {
                 }
             });
             let now = smooth_core::i18n::long_date(day) + ", " + &st.clock(minutes(st.now));
-            chunk(f, tr("Home"), now, Act::Toggle(What::Home), &mut |f| {
-                f.text(&format!("{} {}", weekday_short(day.weekday()), day.d), 13.0, 400, c.dim);
-                f.gap(7.0);
-                f.sized(&st.clock(minutes(st.now)), &st.clock(20 * 60), 13.5, 600, c.text);
-            });
-            f.gap(6.0);
+            let clock_from = f.x;
+            let capsule = if st.cfg.look.surface == Surface::Caelestia { c.accent.alpha(0.18) } else { c.card };
+            let date_col = if st.cfg.look.surface == Surface::Caelestia { c.accent.mix(c.text, 0.55) } else { c.dim };
+            let date_text = format!("{} {}", weekday_short(day.weekday()), day.d);
+            let time_text = st.clock(minutes(st.now));
+            let time_like = st.clock(20 * 60);
+            let date_w = f.sh.measure(&date_text, 12.5, 500, None).0.ceil() + 1.0;
+            let time_w = f.sh.measure(&time_text, 13.5, 600, None).0.max(f.sh.measure(&time_like, 13.5, 600, None).0).ceil() + 1.0;
+            let pill_w = 10.0 + date_w + 7.0 + time_w + 10.0;
+            if let Some(ui) = &mut f.ui {
+                let r = rect(clock_from, 4.0, pill_w, f.h - 8.0);
+                ui.p.fill(r, r.h / 2.0, capsule);
+                let s = ui.spot(r, tr("Home"), r.h / 2.0, Act::Toggle(What::Home));
+                s.alt = Act::Open(What::Menu(Menu::Bar));
+                s.detail = now;
+            }
+            f.gap(10.0);
+            f.text(&date_text, 12.5, 500, date_col);
+            f.gap(7.0);
+            f.sized(&time_text, &time_like, 13.5, 600, c.text);
+            f.gap(10.0);
+            f.gap(5.0);
             return;
         }
         _ => {}
@@ -328,7 +344,7 @@ fn island(f: &mut Flow, st: &State, ctx: Ctx, i: Island) {
         }
         Island::Cpu => {
             let v = st.stats.cpu;
-            f.icon(g::CPU, 15.0, c.dim);
+            f.icon(g::CPU, 15.0, c.accent.mix(c.text, 0.35));
             f.gap(7.0);
             f.sized(&percent(v), "88%", 13.0, 600, c.text);
             f.gap(8.0);
@@ -469,6 +485,9 @@ fn apps(f: &mut Flow, st: &State, ctx: Ctx) {
             let on = t.windows.contains(&st.active);
             let alert = st.alert(t);
             let open = if t.windows.is_empty() { String::new() } else { format!(", {}", plural(t.windows.len() as u64, "window", "windows", ["okno", "okna", "okien"])) };
+            if on {
+                ui.p.fill(r.center(36.0, 32.0), 11.0, c.accent.alpha(0.16));
+            }
             let s = ui.spot(r.center(38.0, 34.0), &format!("{name}{open}"), 11.0, Act::App(t.id.clone()));
             s.alt = Act::Open(What::Menu(Menu::App(t.id.clone())));
             s.tip = Some(name.clone());
@@ -483,11 +502,11 @@ fn apps(f: &mut Flow, st: &State, ctx: Ctx) {
             ui.out.sprites.push(Sprite { key: t.id.clone(), r: icon, draw, magnify: true });
             if !t.windows.is_empty() {
                 let w = if on {
-                    16.0
+                    18.0
                 } else if t.windows.len() > 1 {
                     9.0
                 } else {
-                    4.0
+                    5.0
                 };
                 let col = if alert {
                     c.warn
@@ -550,9 +569,12 @@ fn pill(f: &mut Flow, st: &State) {
     let c = f.c;
     match st.pill() {
         Pill::Idle => {
-            f.gap(18.0);
-            f.add(8.0, |ui, r| ui.p.circle(r.cx(), r.cy(), 3.5, c.accent));
-            f.gap(9.0);
+            f.gap(16.0);
+            f.add(14.0, |ui, r| {
+                ui.p.circle(r.cx(), r.cy(), 6.5, c.accent.alpha(0.22));
+                ui.p.circle(r.cx(), r.cy(), 3.4, c.accent);
+            });
+            f.gap(8.0);
             f.text(&greeting(st), 13.5, 600, c.text);
             f.gap(20.0);
         }
@@ -606,6 +628,12 @@ fn pill(f: &mut Flow, st: &State) {
                 }
                 if let Some(a) = artist {
                     ui.text(&t.artist, a, 11.5, 400, c.dim);
+                }
+                if t.duration > 0.0 {
+                    let frac = (t.now() / t.duration).clamp(0.0, 1.0) as f32;
+                    let bar = rect(r.x, r.bottom() - 4.0, r.w, 2.0);
+                    ui.p.fill(bar, 1.0, c.track);
+                    ui.p.fill(rect(bar.x, bar.y, (bar.w * frac).max(3.0), 2.0), 1.0, music_color(st));
                 }
             });
             f.gap(14.0);

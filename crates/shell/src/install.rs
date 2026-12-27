@@ -1,6 +1,7 @@
 //! Everything written outside the data folder: starting with Windows, the installed copy, and
 //! the connection to Claude Code. All of it belongs to the current user and can be undone.
 use crate::win::{call, Call};
+use smooth_core::config::{Config, Glass, Surface};
 use smooth_core::i18n::tr;
 use smooth_core::store::write_atomic;
 use smooth_core::APP;
@@ -68,9 +69,19 @@ fn stop(file: &Path) -> Done {
 }
 
 /// Copy this program to the user's programs, with a shortcut and an entry in Installed apps.
-pub fn install() -> Done {
+/// Pass `glassy = true` (`--install --glassy`) to enable the frosted liquid-glass preset on install.
+pub fn install(glassy: bool) -> Done {
     // Shortcuts are written by a COM object.
     unsafe { CoInitializeEx(None, COINIT_APARTMENTTHREADED).ok()? };
+    if glassy {
+        let dir = util::data_dir();
+        let _ = std::fs::create_dir_all(&dir);
+        let cfg_path = dir.join("config.toml");
+        let mut cfg = Config::load(&cfg_path);
+        cfg.look.surface = Surface::Glassy;
+        cfg.look.glass = Glass::Live;
+        let _ = cfg.save(&cfg_path);
+    }
     let (from, to) = (exe(), home().join("smooth.exe"));
     if from != to {
         stop(&to)?;

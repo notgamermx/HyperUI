@@ -425,10 +425,10 @@ pub struct State {
 
 impl State {
     pub fn new(cfg: Config, look: os::util::SystemLook) -> State {
-        let accent = smooth_core::color::rgb(0x7aa2f7);
+        let accent = smooth_core::color::rgb(0xa7b5ff);
         let now = os::util::local_now();
         State {
-            pal: Palette::new(true, accent, cfg.look.tint),
+            pal: Palette::styled(true, accent, cfg.look.tint, cfg.look.surface == smooth_core::config::Surface::Glassy),
             cfg,
             look,
             accent,

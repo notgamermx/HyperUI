@@ -201,7 +201,22 @@ fn rows(l: &mut List, p: Page) {
             l.toggle(tr("Step aside for games"), tr("Hides everything and lets go of the keyboard while a game is full screen"), cfg.games.step_aside, |c| c.games.step_aside ^= true);
         }
         Page::Look => {
-            l.section(tr("Glass"));
+            l.section(tr("Surface"));
+            l.pick(
+                tr("Style"),
+                tr("Caelestia tonal surfaces, or translucent liquid glass"),
+                &[
+                    (tr("Caelestia"), cfg.look.surface == Surface::Caelestia, Rc::new(|c: &mut Config| c.look.surface = Surface::Caelestia) as Change),
+                    (
+                        tr("Glassy"),
+                        cfg.look.surface == Surface::Glassy,
+                        Rc::new(|c: &mut Config| {
+                            c.look.surface = Surface::Glassy;
+                            c.look.glass = Glass::Live;
+                        }) as Change,
+                    ),
+                ],
+            );
             l.pick(tr("Theme"), "", picks!(cfg.look.theme, look.theme; tr("Dark") => Theme::Dark, tr("Light") => Theme::Light, tr("Like Windows") => Theme::Auto));
             l.pick(
                 tr("Background"),
@@ -236,8 +251,8 @@ fn rows(l: &mut List, p: Page) {
             }
             l.toggle(tr("Floating panels"), tr("Open panels without moving the icons on the bar"), cfg.bar.floating_panels, |c| c.bar.floating_panels ^= true);
             l.pick(
-                tr("Hide by itself"),
-                tr("Touch the edge of the screen to bring it back"),
+                tr("Hide in background"),
+                tr("Tucks the bar away when apps cover it; touch the edge to peek"),
                 picks!(cfg.bar.hide, bar.hide; tr("Never") => Hide::Never, tr("When in the way") => Hide::Covered, tr("Always") => Hide::Always),
             );
             match cfg.bar.hide {

@@ -256,7 +256,15 @@ fn shortcuts(ui: &mut Ui, mut a: Rect) {
         (g::PICKER, tr("Colour picker"), None, Act::ColorPicker),
         (g::NIGHT, tr("Night light"), None, Act::Url("ms-settings:nightlight".into())),
         (g::CAST, tr("Cast"), None, Act::Url("ms-settings-connectabledevices:devicediscovery".into())),
-        (g::ACCESS, tr("Accessibility"), None, Act::Url("ms-settings:easeofaccess".into())),
+        (g::HIDE, tr("Auto-hide"), Some(st.cfg.bar.hide != smooth_core::config::Hide::Never), {
+            let hidden = st.cfg.bar.hide != smooth_core::config::Hide::Never;
+            Act::Set(Rc::new(move |c| {
+                c.bar.hide = if hidden { smooth_core::config::Hide::Never } else { smooth_core::config::Hide::Covered };
+                if !hidden {
+                    c.bar.reserve_space = false;
+                }
+            }))
+        }),
     ];
     let mut it = tiles.into_iter();
     for _ in 0..2 {

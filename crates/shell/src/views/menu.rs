@@ -3,10 +3,12 @@ use crate::search;
 use crate::state::*;
 use crate::ui::*;
 use smooth_compose::painter::Shared;
+use smooth_core::config::{Glass, Hide, Surface};
 use smooth_core::i18n::tr;
 use smooth_core::rect;
 use smooth_core::removal::{self, Remove};
 use smooth_core::stash::StashKind;
+use std::rc::Rc;
 
 struct Item {
     glyph: char,
@@ -87,11 +89,42 @@ fn items(st: &State, monitor: isize, m: &Menu) -> Vec<Option<Item>> {
         Menu::Bar => {
             let mut v = vec![];
             if st.update.newer().is_some() {
-                v = vec![i(g::DOWNLOAD, tr("Update Smooth"), Act::Open(What::Update)), None];
+                v = vec![i(g::DOWNLOAD, tr("Update HyperUI"), Act::Open(What::Update)), None];
             }
+            let auto_hide = st.cfg.bar.hide != Hide::Never;
+            let hide_taskbar = st.cfg.general.replace_taskbar;
+            let glassy = st.cfg.look.surface == Surface::Glassy;
             v.extend([
                 i(g::SETTINGS, tr("Settings"), Act::Open(What::Settings(Page::General))),
                 i(g::APPS, tr("What is on the bar"), Act::Open(What::Settings(Page::Bar))),
+                None,
+                i(
+                    g::HIDE,
+                    if auto_hide { tr("Always show bar") } else { tr("Auto-hide bar in background") },
+                    Act::Set(Rc::new(move |c| {
+                        c.bar.hide = if auto_hide { Hide::Never } else { Hide::Covered };
+                        if !auto_hide {
+                            c.bar.reserve_space = false;
+                        }
+                    })),
+                ),
+                i(
+                    g::SCREEN,
+                    if hide_taskbar { tr("Show Windows taskbar") } else { tr("Hide Windows taskbar") },
+                    Act::Set(Rc::new(|c| c.general.replace_taskbar ^= true)),
+                ),
+                i(
+                    g::BRUSH,
+                    if glassy { tr("Switch to Caelestia style") } else { tr("Switch to Glassy style") },
+                    Act::Set(Rc::new(move |c| {
+                        if glassy {
+                            c.look.surface = Surface::Caelestia;
+                        } else {
+                            c.look.surface = Surface::Glassy;
+                            c.look.glass = Glass::Live;
+                        }
+                    })),
+                ),
                 None,
                 i(g::SPEED, tr("Task Manager"), Act::Url("taskmgr.exe".into())),
                 i(g::RESTART, tr("Restart Explorer"), Act::RestartExplorer),

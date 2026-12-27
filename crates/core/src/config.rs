@@ -50,6 +50,10 @@ choice!(
     DiskShows { Free, Activity }
 );
 choice!(Glass { Live, Wallpaper, Solid });
+choice!(
+    /// Visual surface style: Caelestia-inspired tonal shell (default) or translucent liquid glass.
+    Surface { Caelestia, Glassy }
+);
 choice!(Theme { Dark, Light, Auto });
 choice!(MotionStyle { Springy, Calm });
 choice!(MotionSpeed { Normal, Relaxed, Snappy });
@@ -154,6 +158,7 @@ pub struct General {
 #[serde(default)]
 pub struct Look {
     pub theme: Theme,
+    pub surface: Surface,
     pub glass: Glass,
     /// 0.3 (clear) – 0.95 (nearly solid).
     pub tint: f32,
@@ -308,6 +313,7 @@ impl Default for Look {
     fn default() -> Self {
         Self {
             theme: Theme::Auto,
+            surface: Surface::Caelestia,
             glass: Glass::Live,
             tint: 0.62,
             accent: String::new(),

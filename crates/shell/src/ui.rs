@@ -81,7 +81,6 @@ pub mod g {
     pub const PLACE: char = '\u{E707}';
     pub const CAST: char = '\u{EC15}';
     pub const PICKER: char = '\u{EF3C}';
-    pub const ACCESS: char = '\u{E776}';
     pub const EDIT: char = '\u{E70F}';
     pub const KEY: char = '\u{E8D7}';
     pub const STOP: char = '\u{E71A}';
@@ -392,13 +391,12 @@ pub fn draw_sprite(p: &Painter, c: &Palette, d: &Drawn, r: Rect) {
         Drawn::Icon(b, o) => p.image_fit(b, r, *o),
         Drawn::Letter(n) => letter(p, c, n, r),
         Drawn::Dot(col) => p.fill(r, r.h / 2.0, *col),
-        // Four drops around a point.
+        // HyperUI Caelestia-inspired orbital emblem.
         Drawn::Mark => {
-            for (dx, dy) in [(-1.0, -1.0), (1.0, -1.0), (-1.0, 1.0), (1.0, 1.0)] {
-                let s = r.h * 0.285;
-                let q = rect(r.cx() + if dx < 0.0 { -s - 1.0 } else { 1.0 }, r.cy() + if dy < 0.0 { -s - 1.0 } else { 1.0 }, s, s);
-                p.fill(q, s * 0.38, if dx * dy > 0.0 { c.accent } else { c.accent.mix(c.text, 0.55) });
-            }
+            let rad = r.h * 0.38;
+            p.ring(r.cx(), r.cy(), rad, (r.h * 0.11).max(2.0), 0.78, c.accent, c.accent.alpha(0.22));
+            p.circle(r.cx(), r.cy(), r.h * 0.145, c.accent.mix(c.text, 0.55));
+            p.circle(r.cx() + rad * 0.72, r.cy() - rad * 0.72, (r.h * 0.085).max(1.8), c.text);
         }
     }
 }

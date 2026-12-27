@@ -147,59 +147,117 @@ pub struct Palette {
 
 impl Palette {
     pub fn new(dark: bool, accent: Color, strength: f32) -> Self {
+        Self::styled(dark, accent, strength, false)
+    }
+    /// Build a palette in either the Caelestia-inspired tonal surface style (`glassy = false`)
+    /// or the frosted liquid-glass style (`glassy = true`).
+    pub fn styled(dark: bool, accent: Color, strength: f32, glassy: bool) -> Self {
         let (h, _, _) = accent.hsl();
         let strength = strength.clamp(0.3, 0.95);
         let on_accent = if accent.contrast(rgb(0x101014)) >= accent.contrast(Color::WHITE) { rgb(0x101014) } else { Color::WHITE };
         if dark {
-            let base = Color::from_hsl(h, 0.16, 0.075);
-            let deep = Color::from_hsl(h, 0.20, 0.055);
-            Self {
-                dark,
-                text: rgb(0xf6f6f8),
-                dim: Color::WHITE.alpha(0.66),
-                faint: Color::WHITE.alpha(0.42),
-                card: Color::WHITE.alpha(0.065),
-                track: Color::WHITE.alpha(0.12),
-                well: Color::WHITE.alpha(0.065),
-                raised: Color::WHITE.alpha(0.17),
-                glow: Color::WHITE.alpha(0.065),
-                line: Color::WHITE.alpha(0.09),
-                accent,
-                on_accent,
-                tint: (base.alpha(strength), deep.alpha((strength + 0.08).min(0.97))),
-                solid: Color::from_hsl(h, 0.10, 0.09),
-                rim: Color::WHITE.alpha(0.16),
-                good: rgb(0x4ade80),
-                warn: rgb(0xfbbf24),
-                bad: rgb(0xf87171),
+            if glassy {
+                let eff = (strength * 0.72).clamp(0.26, 0.72);
+                let base = Color::from_hsl(h, 0.18, 0.105);
+                let deep = Color::from_hsl(h, 0.22, 0.055);
+                Self {
+                    dark,
+                    text: rgb(0xf7f8fc),
+                    dim: Color::WHITE.alpha(0.70),
+                    faint: Color::WHITE.alpha(0.45),
+                    card: Color::WHITE.alpha(0.085),
+                    track: Color::WHITE.alpha(0.14),
+                    well: Color::WHITE.alpha(0.075),
+                    raised: Color::WHITE.alpha(0.22),
+                    glow: Color::WHITE.alpha(0.09),
+                    line: Color::WHITE.alpha(0.12),
+                    accent,
+                    on_accent,
+                    tint: (base.alpha(eff), deep.alpha((eff + 0.10).min(0.86))),
+                    solid: Color::from_hsl(h, 0.12, 0.095),
+                    rim: Color::WHITE.alpha(0.32),
+                    good: rgb(0x4ade80),
+                    warn: rgb(0xfbbf24),
+                    bad: rgb(0xf87171),
+                }
+            } else {
+                // Caelestia-inspired Material You tonal dark containers.
+                let eff = (strength * 0.45 + 0.50).clamp(0.76, 0.96);
+                let base = Color::from_hsl(h, 0.24, 0.092);
+                let deep = Color::from_hsl(h, 0.28, 0.068);
+                Self {
+                    dark,
+                    text: Color::from_hsl(h, 0.12, 0.96),
+                    dim: Color::from_hsl(h, 0.16, 0.80).alpha(0.76),
+                    faint: Color::from_hsl(h, 0.14, 0.68).alpha(0.50),
+                    card: Color::from_hsl(h, 0.22, 0.165).alpha(0.78),
+                    track: Color::from_hsl(h, 0.20, 0.24).alpha(0.62),
+                    well: Color::from_hsl(h, 0.24, 0.125).alpha(0.82),
+                    raised: accent.mix(Color::from_hsl(h, 0.24, 0.24), 0.72).alpha(0.94),
+                    glow: accent.alpha(0.13),
+                    line: accent.mix(Color::WHITE, 0.55).alpha(0.12),
+                    accent,
+                    on_accent,
+                    tint: (base.alpha(eff), deep.alpha((eff + 0.05).min(0.98))),
+                    solid: Color::from_hsl(h, 0.22, 0.088),
+                    rim: accent.mix(Color::WHITE, 0.35).alpha(0.28),
+                    good: rgb(0x6ee7b7),
+                    warn: rgb(0xfcd34d),
+                    bad: rgb(0xfca5a5),
+                }
             }
         } else {
-            // White glass needs more body than black, or a dark wallpaper makes it look dirty.
-            let strength = 1.0 - (1.0 - strength) * 0.62;
-            let base = Color::from_hsl(h, 0.30, 0.97);
             let mut accent = accent;
             while accent.contrast(Color::WHITE) < 4.5 {
                 accent = accent.mix(Color::BLACK, 0.06);
             }
-            Self {
-                dark,
-                text: rgb(0x16161a),
-                dim: Color::BLACK.alpha(0.62),
-                faint: Color::BLACK.alpha(0.44),
-                card: Color::WHITE.alpha(0.46),
-                track: Color::BLACK.alpha(0.08),
-                well: Color::BLACK.alpha(0.055),
-                raised: Color::WHITE.alpha(0.88),
-                glow: Color::BLACK.alpha(0.045),
-                line: Color::BLACK.alpha(0.08),
-                accent,
-                on_accent: Color::WHITE,
-                tint: (base.alpha(strength), base.mix(Color::from_hsl(h, 0.35, 0.9), 0.6).alpha((strength + 0.06).min(0.97))),
-                solid: Color::from_hsl(h, 0.16, 0.95),
-                rim: Color::WHITE.alpha(0.7),
-                good: rgb(0x16a34a),
-                warn: rgb(0xb45309),
-                bad: rgb(0xdc2626),
+            if glassy {
+                let eff = (1.0 - (1.0 - strength) * 0.80).clamp(0.44, 0.84);
+                let base = Color::from_hsl(h, 0.26, 0.98);
+                Self {
+                    dark,
+                    text: rgb(0x14151a),
+                    dim: Color::BLACK.alpha(0.62),
+                    faint: Color::BLACK.alpha(0.44),
+                    card: Color::WHITE.alpha(0.52),
+                    track: Color::BLACK.alpha(0.08),
+                    well: Color::BLACK.alpha(0.055),
+                    raised: Color::WHITE.alpha(0.92),
+                    glow: Color::BLACK.alpha(0.055),
+                    line: Color::BLACK.alpha(0.09),
+                    accent,
+                    on_accent: Color::WHITE,
+                    tint: (base.alpha(eff), base.mix(Color::from_hsl(h, 0.32, 0.92), 0.55).alpha((eff + 0.08).min(0.92))),
+                    solid: Color::from_hsl(h, 0.16, 0.95),
+                    rim: Color::WHITE.alpha(0.88),
+                    good: rgb(0x16a34a),
+                    warn: rgb(0xb45309),
+                    bad: rgb(0xdc2626),
+                }
+            } else {
+                // Caelestia-inspired Material You tonal light containers.
+                let eff = (strength * 0.38 + 0.58).clamp(0.84, 0.97);
+                let base = Color::from_hsl(h, 0.34, 0.96);
+                Self {
+                    dark,
+                    text: Color::from_hsl(h, 0.18, 0.12),
+                    dim: Color::from_hsl(h, 0.16, 0.26).alpha(0.72),
+                    faint: Color::from_hsl(h, 0.14, 0.32).alpha(0.52),
+                    card: Color::WHITE.alpha(0.72),
+                    track: Color::from_hsl(h, 0.22, 0.84).alpha(0.68),
+                    well: Color::from_hsl(h, 0.26, 0.88).alpha(0.75),
+                    raised: accent.mix(Color::WHITE, 0.82).alpha(0.95),
+                    glow: accent.alpha(0.11),
+                    line: accent.mix(Color::BLACK, 0.35).alpha(0.10),
+                    accent,
+                    on_accent: Color::WHITE,
+                    tint: (base.alpha(eff), base.mix(Color::from_hsl(h, 0.38, 0.90), 0.65).alpha((eff + 0.04).min(0.98))),
+                    solid: Color::from_hsl(h, 0.24, 0.95),
+                    rim: accent.mix(Color::WHITE, 0.45).alpha(0.58),
+                    good: rgb(0x16a34a),
+                    warn: rgb(0xb45309),
+                    bad: rgb(0xdc2626),
+                }
             }
         }
     }

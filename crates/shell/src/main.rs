@@ -28,12 +28,12 @@ use windows::Win32::System::Console::{AttachConsole, ATTACH_PARENT_PROCESS};
 use windows::Win32::UI::HiDpi::*;
 
 const HELP: &str = "hyperui [option]
-  (nothing)     start, or open the settings of the running copy
-  --try         start beside the Windows taskbar: nothing is hidden, no keys are taken
-  --quit        end the running copy
-  --restore     bring the Windows taskbar back
-  --install     copy to your programs, with a shortcut
-  --uninstall   remove that copy
+  (nothing)              start, or open the settings of the running copy
+  --try                  start beside the Windows taskbar: nothing is hidden, no keys are taken
+  --quit                 end the running copy
+  --restore              bring the Windows taskbar back
+  --install [--glassy]   copy to your programs, with a shortcut (optional --glassy preset)
+  --uninstall            remove that copy
   --version";
 
 /// How long to wait for Explorer where there is nothing else to do.
@@ -74,7 +74,7 @@ fn main() {
                 guard::ended(pid, Duration::from_secs(10));
             }
         }
-        "--install" => end(install::install()),
+        "--install" => end(install::install(args.iter().any(|a| a == "--glassy"))),
         "--uninstall" => end(install::uninstall()),
         "--claude-statusline" => install::claude_line(),
         "--version" => println!("{} {}", smooth_core::APP, env!("CARGO_PKG_VERSION")),
