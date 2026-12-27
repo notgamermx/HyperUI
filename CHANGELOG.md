@@ -1,6 +1,6 @@
 # Changelog
 
-## 0.4.0 - 2026-12-27
+## 0.1.0 - 2026-12-27
 
 Caelestia-inspired visual redesign, optional Glassy install preset, and background auto-hide controls.
 
