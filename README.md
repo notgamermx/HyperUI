@@ -1,14 +1,28 @@
 # HyperUI
 
-A clean-room Windows 11 floating glass shell written in Rust using Direct2D, DirectWrite, DWM, and `Windows.UI.Composition`.
+A clean-room Windows 11 floating liquid-glass shell written in Rust using Direct2D, DirectWrite, DWM, and `Windows.UI.Composition`.
+
+<p align="center">
+  <img src="docs/assets/demo.gif" alt="HyperUI animated demo" width="880" />
+</p>
+
+## Screenshots
+
+| Media Hub & Floating Glass Bar | Workspaces & Active Windows |
+| :---: | :---: |
+| ![Media Hub](docs/assets/preview-media-hub.png) | ![Workspaces](docs/assets/preview-workspaces.png) |
+| **Quick Settings & Live Theme Controls** | **Light Mode & Adaptive Glass** |
+| ![Quick Settings](docs/assets/preview-quick-settings.png) | ![Light Mode](docs/assets/preview-light-mode.png) |
 
 ## Features
 
-- **Floating glass bar:** Borderless glass islands for running apps (with live DWM hover previews), clock & date, and live CPU/RAM/disk/network telemetry, with wallpaper-adaptive dark/light and tonal themes.
-- **Central morphing pill & Home panel:** Compact live status pill (media playback, timer, volume/status) that expands into a Home panel with media transport controls, countdown timer/focus mode, quick to-do list, calendar, and text/file stash.
-- **Start & instant search:** Indexed app launcher with fuzzy search and built-in math calculator.
-- **Alt+Tab live switcher & Win+V clipboard:** Live DWM thumbnail window switcher and native clipboard history picker.
-- **Quick Settings & Settings UI:** Audio volume, power/battery status, quick system controls, and persistent TOML configuration (`%APPDATA%\HyperUI\config.toml`).
+- **Floating liquid-glass bar:** Borderless glass capsules for live CPU sparkline telemetry, Wi-Fi/volume/battery/clock status, central morphing pill, running apps dock, and RAM/focus ring orb — with wallpaper-adaptive dark/light and tonal themes.
+- **Spring physics & smooth motion:** Hardware-accelerated Direct2D spring open/close animations (slide, scale, and composited opacity fade) for all overlays, dock icon hover lift & magnification, and spring-sliding tab indicators — all configurable in **Settings → Appearance**.
+- **Interactive controls:** Click-and-drag volume sliders on the bar and Quick Settings, mouse-wheel volume control (`±4%` over Status/Center pill/Quick Settings), and middle-click on any dock app icon to close its window.
+- **Central morphing pill & Home hub:** Compact live status pill (media playback, focus timer, or draggable volume slider) that expands into a 4-tab hub (`Dashboard`, `Media`, `Performance`, `Workspaces`) with live audio visualizer, countdown focus timer, to-do list, calendar, and active window management.
+- **Start & instant search:** Indexed app launcher (`Alt + Space`) with fuzzy search and built-in math calculator.
+- **Live window switcher & clipboard history:** Live DWM thumbnail window switcher (`Ctrl + Shift + Tab`) and native clipboard history picker (`Ctrl + Shift + V`).
+- **Quick Settings & 4-tab Settings UI:** Audio volume, power/battery status, theme/surface/accent customization, per-island visibility toggles, and persistent TOML configuration (`%APPDATA%\HyperUI\config.toml`).
 - **Safe trial mode (`--try`):** Test HyperUI alongside the native Windows taskbar without hiding it or installing global key hooks.
 
 ## Usage
@@ -30,7 +44,7 @@ A clean-room Windows 11 floating glass shell written in Rust using Direct2D, Dir
 - `crates/hyperui-anim` — Spring dynamics, easing curves, and idle-aware frame clock
 - `crates/hyperui-theme` — Color spaces, dark/light/tonal themes, wallpaper accent sampling, and layout geometry
 - `crates/hyperui-render` — Direct2D/DirectWrite renderer, DWM glass & live thumbnails, and borderless host surfaces
-- `crates/hyperui-win32` — Native Windows 11 integration (window enumeration, taskbar safety guard, hotkeys, audio, media, clipboard, telemetry, app indexing, system tray)
+- `crates/hyperui-win32` — Native Windows 11 integration (window enumeration, native icon & wallpaper extraction, taskbar safety guard, hotkeys, audio, media, clipboard, telemetry, app indexing, system tray)
 - `crates/hyperui-app` (`hyperui`) — Main executable, state machine, TOML config, search/calculator/tasks, and UI views
 
 ## License
