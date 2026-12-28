@@ -1,62 +1,49 @@
-# Contributor Covenant Code of Conduct
+# Code of Conduct
 
-## Our Pledge
+## Our commitment
 
-We as members, contributors, and leaders pledge to make participation in our
-community a harassment-free experience for everyone, regardless of age, body
-size, visible or invisible disability, ethnicity, sex characteristics, gender
-identity and expression, level of experience, education, socio-economic status,
-nationality, personal appearance, race, caste, color, religion, or sexual
-identity and orientation.
+The HyperUI community is built around respectful collaboration. We want participation to be welcoming and harassment-free for everyone, regardless of age, disability, background, level of experience, education, nationality, appearance, identity, or personal beliefs.
 
-We pledge to act and interact in ways that contribute to an open, welcoming,
-diverse, inclusive, and healthy community.
+Community members are expected to act professionally, communicate in good faith, and help keep project spaces constructive.
 
-## Our Standards
+## Expected behavior
 
-Examples of behavior that contributes to a positive environment for our
-community include:
+Examples of behavior that contribute to a positive environment include:
 
-- Demonstrating empathy and kindness toward other people
-- Being respectful of differing opinions, viewpoints, and experiences
-- Giving and gracefully accepting constructive feedback
-- Accepting responsibility and apologizing to those affected by our mistakes,
-  and learning from the experience
-- Focusing on what is best not just for us as individuals, but for the overall
-  community
+- Being respectful, patient, and considerate.
+- Discussing technical disagreements without personal attacks.
+- Giving and receiving constructive feedback gracefully.
+- Taking responsibility for mistakes and correcting them when possible.
+- Respecting other people's time, privacy, and contributions.
+- Keeping discussions focused on the project and its community.
 
-Examples of unacceptable behavior include:
+## Unacceptable behavior
 
-- The use of sexualized language or imagery, and sexual attention or advances of
-  any kind
-- Trolling, insulting or derogatory comments, and personal or political attacks
-- Public or private harassment
-- Publishing others' private information, such as a physical or email address,
-  without their explicit permission
-- Other conduct which could reasonably be considered inappropriate in a
-  professional setting
+The following behavior is not acceptable:
 
-## Enforcement Responsibilities
-
-Project maintainers are responsible for clarifying and enforcing our standards
-of acceptable behavior and will take appropriate and fair corrective action in
-response to any behavior that they deem inappropriate, threatening, offensive,
-or harmful.
+- Harassment, intimidation, threats, or unwanted personal contact.
+- Discriminatory, demeaning, or hateful language.
+- Trolling, insults, deliberate disruption, or sustained bad-faith arguments.
+- Publishing private information without permission.
+- Sexualized attention or advances in community spaces.
+- Impersonation, doxxing, or other conduct that makes participation unsafe.
 
 ## Scope
 
-This Code of Conduct applies within all community spaces, and also applies when
-an individual is officially representing the community in public spaces.
+This Code of Conduct applies to HyperUI project spaces, including repository issues, pull requests, discussions, code reviews, and other spaces where someone is representing the project.
 
-## Enforcement
+## Maintainer responsibilities
 
-Instances of abusive, harassing, or otherwise unacceptable behavior may be
-reported to the project maintainers via GitHub Issues or private contact on the
-repository. All complaints will be reviewed and investigated promptly and
-fairly.
+Project maintainers are responsible for clarifying and enforcing these standards. They may remove or edit inappropriate content, close discussions, restrict participation, or take other action they consider appropriate to protect the community.
+
+Maintainers will aim to handle reports fairly, consistently, and with respect for the privacy of everyone involved.
+
+## Reporting a concern
+
+If you experience or witness unacceptable behavior, contact the project maintainers privately through GitHub. Avoid posting sensitive personal information or unredacted private communications in a public issue.
+
+Reports should include enough context to understand what happened, where it happened, and whether there is an ongoing safety concern. Reports will be reviewed and handled as confidentially as practical.
 
 ## Attribution
 
-This Code of Conduct is adapted from the [Contributor Covenant](https://www.contributor-covenant.org),
-version 2.1, available at
-https://www.contributor-covenant.org/version/2/1/code_of_conduct.html.
+This policy is informed by the [Contributor Covenant, version 2.1](https://www.contributor-covenant.org/version/2/1/code_of_conduct.html).
