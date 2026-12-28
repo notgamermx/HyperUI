@@ -15,6 +15,7 @@ pub enum BarEdge {
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "lowercase")]
 pub enum AccentPreset {
+    Adaptive,
     Blue,
     Violet,
     Emerald,
@@ -26,17 +27,19 @@ pub enum AccentPreset {
 impl AccentPreset {
     pub fn next(self) -> Self {
         match self {
+            Self::Adaptive => Self::Blue,
             Self::Blue => Self::Violet,
             Self::Violet => Self::Emerald,
             Self::Emerald => Self::Amber,
             Self::Amber => Self::Rose,
             Self::Rose => Self::Cyan,
-            Self::Cyan => Self::Blue,
+            Self::Cyan => Self::Adaptive,
         }
     }
 
     pub fn label(self) -> &'static str {
         match self {
+            Self::Adaptive => "Wallpaper",
             Self::Blue => "Ocean Blue",
             Self::Violet => "Royal Violet",
             Self::Emerald => "Emerald",
@@ -46,8 +49,9 @@ impl AccentPreset {
         }
     }
 
-    pub fn color(self) -> Rgba {
+    pub fn resolve_color(self, wallpaper_accent: Option<Rgba>) -> Rgba {
         match self {
+            Self::Adaptive => wallpaper_accent.unwrap_or_else(|| Rgba::from_hex(0x5B9BFF)),
             Self::Blue => Rgba::from_hex(0x5B9BFF),
             Self::Violet => Rgba::from_hex(0xA78BFA),
             Self::Emerald => Rgba::from_hex(0x34D399),
@@ -80,6 +84,8 @@ pub struct AppConfig {
     pub surface: SurfaceStyle,
     pub accent_preset: AccentPreset,
     pub glass_opacity: u8,
+    pub overlay_animations: bool,
+    pub dock_magnification: bool,
 
     // Islands
     pub show_apps_island: bool,
@@ -108,8 +114,10 @@ impl Default for AppConfig {
             launch_on_startup: false,
             theme: ThemeMode::Auto,
             surface: SurfaceStyle::Glass,
-            accent_preset: AccentPreset::Blue,
+            accent_preset: AccentPreset::Adaptive,
             glass_opacity: 80,
+            overlay_animations: true,
+            dock_magnification: true,
             show_apps_island: true,
             show_switcher_btn: true,
             show_clipboard_btn: true,
@@ -171,7 +179,7 @@ mod tests {
         assert_eq!(decoded.theme, cfg.theme);
         assert_eq!(decoded.surface, cfg.surface);
         assert_eq!(decoded.bar_edge, cfg.bar_edge);
-        assert_eq!(decoded.accent_preset, AccentPreset::Blue);
+        assert_eq!(decoded.accent_preset, AccentPreset::Adaptive);
         assert_eq!(decoded.glass_opacity, 80);
         assert_eq!(decoded.focus_minutes, 25);
         assert!(decoded.hotkeys_enabled);
@@ -179,9 +187,9 @@ mod tests {
 
     #[test]
     fn accent_preset_cycles_full_loop() {
-        let start = AccentPreset::Blue;
+        let start = AccentPreset::Adaptive;
         let mut cur = start;
-        for _ in 0..6 {
+        for _ in 0..7 {
             cur = cur.next();
         }
         assert_eq!(cur, start);

@@ -1,5 +1,15 @@
 # Changelog
 
+## 0.1.3 — Spring Animations & Interactive Controls
+
+- Smooth Direct2D spring open/close animations (slide, scale, and group opacity fade) for all overlays, including synchronized DWM thumbnail fades in the Window Switcher.
+- Dock icon hover lift & magnification with neighbor proximity wave, plus spring-sliding active tab indicators in Home and Settings.
+- New Settings → Appearance toggles for **Overlay Spring Motion** and **Dock Hover Lift & Tabs** (persisted in `config.toml`).
+- Continuous click-and-drag volume sliders with thumb handles on both the center bar pill and Quick Settings.
+- Mouse-wheel volume adjustment (`±4%` per notch with auto-unmute) over the Status pill, Center pill, and Quick Settings.
+- Middle-click on any running dock app icon to close its window cleanly (`WM_CLOSE`).
+- Native Win32 icon extraction and wallpaper accent sampling via C++ helper (`hyperui-win32`).
+
 ## 0.1.2 — Tabbed Settings & Customization
 
 - New 4-tab Settings panel (`General`, `Appearance`, `Islands`, `Shortcuts`) with `Reset Defaults`, `Restore Taskbar`, and `Quit` controls.

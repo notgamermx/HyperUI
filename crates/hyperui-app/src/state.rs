@@ -1,12 +1,16 @@
 //! Core HyperUI application state, interactive hit targets, and actions.
 
+use std::collections::HashMap;
 use std::time::Instant;
 
 use hyperui_anim::{Spring, SpringConfig};
-use hyperui_theme::{Point, Rect, SurfaceStyle, ThemeMode, ThemePalette};
+use hyperui_theme::{
+    extract_accent_from_rgb, Point, Rect, Rgba, SurfaceStyle, ThemeMode, ThemePalette,
+};
 use hyperui_win32::apps::AppEntry;
 use hyperui_win32::audio::AudioState;
 use hyperui_win32::media::{MediaCommand, MediaInfo};
+use hyperui_win32::native::IconBitmap;
 use hyperui_win32::telemetry::TelemetrySnapshot;
 use hyperui_win32::windows::AppWindow;
 
@@ -21,6 +25,41 @@ pub enum ActiveOverlay {
     Clipboard,
     QuickSettings,
     Settings,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum DashboardTab {
+    Dashboard,
+    Media,
+    Performance,
+    Workspaces,
+}
+
+impl DashboardTab {
+    pub const ALL: [Self; 4] = [
+        Self::Dashboard,
+        Self::Media,
+        Self::Performance,
+        Self::Workspaces,
+    ];
+
+    pub fn index(self) -> usize {
+        match self {
+            Self::Dashboard => 0,
+            Self::Media => 1,
+            Self::Performance => 2,
+            Self::Workspaces => 3,
+        }
+    }
+
+    pub fn label(self) -> &'static str {
+        match self {
+            Self::Dashboard => "Dashboard",
+            Self::Media => "Media",
+            Self::Performance => "Performance",
+            Self::Workspaces => "Workspaces",
+        }
+    }
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -39,6 +78,15 @@ impl SettingsTab {
         Self::Shortcuts,
     ];
 
+    pub fn index(self) -> usize {
+        match self {
+            Self::General => 0,
+            Self::Appearance => 1,
+            Self::Islands => 2,
+            Self::Shortcuts => 3,
+        }
+    }
+
     pub fn label(self) -> &'static str {
         match self {
             Self::General => "General",
@@ -52,8 +100,10 @@ impl SettingsTab {
 #[derive(Debug, Clone)]
 pub enum UiAction {
     ToggleOverlay(ActiveOverlay),
+    SelectDashboardTab(DashboardTab),
     SelectSettingsTab(SettingsTab),
     ActivateWindow(isize),
+    CloseWindow(isize),
     LaunchApp(usize),
     CopyClipboardItem(usize),
     Media(MediaCommand),
@@ -67,6 +117,8 @@ pub enum UiAction {
     ToggleSurfaceStyle,
     CycleAccentPreset,
     AdjustGlassOpacity(i8),
+    ToggleOverlayAnimations,
+    ToggleDockMagnification,
     ToggleBarEdge,
     ToggleAutoHide,
     ToggleClock24h,
@@ -96,27 +148,47 @@ pub struct AppState {
     pub config: AppConfig,
     pub palette: ThemePalette,
     pub system_dark: bool,
+    pub wallpaper_accent: Option<Rgba>,
 
     pub overlay: ActiveOverlay,
+    /// Overlay currently being painted (kept alive while closing animation plays out).
+    pub rendered_overlay: ActiveOverlay,
+    pub dashboard_tab: DashboardTab,
     pub settings_tab: SettingsTab,
     pub overlay_anim: Spring,
     pub pill_expand: Spring,
+    pub dash_tab_spring: Spring,
+    pub settings_tab_spring: Spring,
+    pub dock_hover_springs: HashMap<isize, Spring>,
+    pub hovered_dock_index: Option<usize>,
+    pub visualizer_phase: f32,
+
+    /// Interactive control hit zones rebuilt every frame for drag/scroll/middle-click.
+    pub volume_slider_rects: Vec<Rect>,
+    pub volume_scroll_rects: Vec<Rect>,
+    pub dock_window_rects: Vec<(Rect, isize)>,
+    pub dragging_volume_rect: Option<Rect>,
 
     pub windows: Vec<AppWindow>,
     pub apps: Vec<AppEntry>,
+    pub window_icons: HashMap<isize, Option<IconBitmap>>,
+    pub app_icons: HashMap<usize, Option<IconBitmap>>,
     pub telemetry: TelemetrySnapshot,
+    pub cpu_history: Vec<f32>,
     pub audio: AudioState,
     pub media: MediaInfo,
 
     pub search_query: String,
     pub clipboard_history: Vec<String>,
     pub switcher_index: usize,
+    pub switcher_thumb_slots: Vec<(isize, Rect)>,
 
     pub focus_running: bool,
     pub focus_remaining_secs: u32,
     pub last_timer_tick: Instant,
 
     pub cursor: Point,
+    pub interactive_regions: Vec<Rect>,
     pub hit_targets: Vec<HitTarget>,
     pub should_quit: bool,
 }
@@ -126,7 +198,9 @@ impl AppState {
         let mut config = AppConfig::load();
         config.launch_on_startup = hyperui_win32::startup::is_startup_enabled();
         let system_dark = hyperui_win32::audio::system_prefers_dark();
-        let palette = build_palette(&config, system_dark);
+        let wallpaper_accent = hyperui_win32::native::sample_wallpaper_rgb(32, 18)
+            .map(|rgb| extract_accent_from_rgb(&rgb));
+        let palette = build_palette(&config, system_dark, wallpaper_accent);
         let focus_secs = config.focus_minutes.max(1) * 60;
 
         Self {
@@ -134,30 +208,79 @@ impl AppState {
             config,
             palette,
             system_dark,
+            wallpaper_accent,
             overlay: ActiveOverlay::None,
+            rendered_overlay: ActiveOverlay::None,
+            dashboard_tab: DashboardTab::Dashboard,
             settings_tab: SettingsTab::General,
             overlay_anim: Spring::new(0.0, SpringConfig::pill()),
             pill_expand: Spring::new(0.0, SpringConfig::pill()),
+            dash_tab_spring: Spring::new(0.0, SpringConfig::snappy()),
+            settings_tab_spring: Spring::new(0.0, SpringConfig::snappy()),
+            dock_hover_springs: HashMap::new(),
+            hovered_dock_index: None,
+            visualizer_phase: 0.0,
+            volume_slider_rects: Vec::new(),
+            volume_scroll_rects: Vec::new(),
+            dock_window_rects: Vec::new(),
+            dragging_volume_rect: None,
             windows: Vec::new(),
             apps: Vec::new(),
+            window_icons: HashMap::new(),
+            app_icons: HashMap::new(),
             telemetry: TelemetrySnapshot::default(),
+            cpu_history: vec![
+                18.0, 22.0, 20.0, 26.0, 24.0, 31.0, 28.0, 25.0, 34.0, 29.0, 26.0, 22.0, 28.0,
+                32.0, 27.0, 24.0, 26.0, 25.0,
+            ],
             audio: AudioState::default(),
             media: MediaInfo::default(),
             search_query: String::new(),
             clipboard_history: Vec::new(),
             switcher_index: 0,
+            switcher_thumb_slots: Vec::new(),
             focus_running: false,
             focus_remaining_secs: focus_secs,
             last_timer_tick: Instant::now(),
             cursor: Point::new(-1.0, -1.0),
+            interactive_regions: Vec::new(),
             hit_targets: Vec::new(),
             should_quit: false,
         }
     }
 
+    pub fn push_cpu_sample(&mut self, cpu: f32) {
+        self.cpu_history.push(cpu.clamp(0.0, 100.0));
+        if self.cpu_history.len() > 20 {
+            self.cpu_history.remove(0);
+        }
+    }
+
     pub fn refresh_palette(&mut self) {
         self.system_dark = hyperui_win32::audio::system_prefers_dark();
-        self.palette = build_palette(&self.config, self.system_dark);
+        self.palette = build_palette(&self.config, self.system_dark, self.wallpaper_accent);
+    }
+
+    pub fn ensure_window_icon(&mut self, hwnd: isize) -> Option<&IconBitmap> {
+        if !self.window_icons.contains_key(&hwnd) {
+            if self.window_icons.len() > 64 {
+                self.window_icons.clear();
+            }
+            let icon = hyperui_win32::native::extract_window_icon(hwnd, 48);
+            self.window_icons.insert(hwnd, icon);
+        }
+        self.window_icons.get(&hwnd).and_then(|o| o.as_ref())
+    }
+
+    pub fn ensure_app_icon(&mut self, idx: usize) -> Option<&IconBitmap> {
+        if !self.app_icons.contains_key(&idx) {
+            let icon = self
+                .apps
+                .get(idx)
+                .and_then(|a| hyperui_win32::native::extract_path_icon(&a.path, 48));
+            self.app_icons.insert(idx, icon);
+        }
+        self.app_icons.get(&idx).and_then(|o| o.as_ref())
     }
 
     pub fn set_overlay(&mut self, next: ActiveOverlay) {
@@ -167,13 +290,35 @@ impl AppState {
             self.overlay = next;
         }
         let open = self.overlay != ActiveOverlay::None;
-        self.overlay_anim.set_target(if open { 1.0 } else { 0.0 });
-        self.pill_expand
-            .set_target(if self.overlay == ActiveOverlay::Home {
-                1.0
+        if open {
+            self.rendered_overlay = self.overlay;
+            if self.config.overlay_animations {
+                self.overlay_anim.set_target(1.0);
+                // Give a subtle upward velocity kick on fresh open for a lively spring feel.
+                if self.overlay_anim.value() < 0.1 {
+                    self.overlay_anim.add_impulse(2.4);
+                }
             } else {
-                0.0
-            });
+                self.overlay_anim.snap(1.0);
+            }
+        } else if self.config.overlay_animations {
+            self.overlay_anim.set_target(0.0);
+        } else {
+            self.overlay_anim.snap(0.0);
+            self.rendered_overlay = ActiveOverlay::None;
+        }
+
+        let pill_target = if self.overlay == ActiveOverlay::Home {
+            1.0
+        } else {
+            0.0
+        };
+        if self.config.overlay_animations {
+            self.pill_expand.set_target(pill_target);
+        } else {
+            self.pill_expand.snap(pill_target);
+        }
+
         if self.overlay == ActiveOverlay::Start {
             self.search_query.clear();
         }
@@ -195,9 +340,105 @@ impl AppState {
         self.clipboard_history.truncate(24);
     }
 
-    pub fn step_animations(&mut self, dt: f32) -> bool {
+    pub fn set_volume_live(&mut self, pct: u8) -> bool {
+        let clamped = pct.min(100);
+        if self.audio.muted && clamped > 0 {
+            hyperui_win32::audio::toggle_mute();
+            self.audio.muted = false;
+        }
+        if self.audio.volume_percent == clamped {
+            return false;
+        }
+        hyperui_win32::audio::set_volume_percent(clamped);
+        self.audio.volume_percent = clamped;
+        true
+    }
+
+    pub fn adjust_volume_delta(&mut self, delta: i16) -> bool {
+        let next = (self.audio.volume_percent as i16 + delta).clamp(0, 100) as u8;
+        self.set_volume_live(next)
+    }
+
+    pub fn dock_hover_level(&self, hwnd: isize) -> f32 {
+        if !self.config.dock_magnification {
+            return 0.0;
+        }
+        self.dock_hover_springs
+            .get(&hwnd)
+            .map(|s| s.value().clamp(0.0, 1.35))
+            .unwrap_or(0.0)
+    }
+
+    pub fn update_dock_hover_targets(&mut self) {
+        if !self.config.dock_magnification {
+            self.hovered_dock_index = None;
+            return;
+        }
+        // Identify which dock icon index (if any) is currently hovered.
+        let mut hovered_idx = None;
+        for (i, (rect, _)) in self.dock_window_rects.iter().enumerate() {
+            if rect.contains(self.cursor) {
+                hovered_idx = Some(i);
+                break;
+            }
+        }
+        self.hovered_dock_index = hovered_idx;
+
+        // Prune stale springs for closed windows.
+        let active_hwnds: Vec<isize> = self.dock_window_rects.iter().map(|(_, h)| *h).collect();
+        self.dock_hover_springs
+            .retain(|k, _| active_hwnds.contains(k));
+
+        for (i, (_, hwnd)) in self.dock_window_rects.iter().enumerate() {
+            let target = match hovered_idx {
+                Some(h) if h == i => 1.0,
+                Some(h) if h.abs_diff(i) == 1 => 0.38,
+                Some(h) if h.abs_diff(i) == 2 => 0.12,
+                _ => 0.0,
+            };
+            let spring = self
+                .dock_hover_springs
+                .entry(*hwnd)
+                .or_insert_with(|| Spring::new(0.0, SpringConfig::bouncy()));
+            spring.set_target(target);
+        }
+    }
+
+    /// Step all springs and periodic timers.
+    /// Returns `(needs_repaint, needs_host_resize)`.
+    pub fn step_animations(&mut self, dt: f32) -> (bool, bool) {
         let a = self.overlay_anim.step(dt);
         let b = self.pill_expand.step(dt);
+        let c = self.dash_tab_spring.step(dt);
+        let d = self.settings_tab_spring.step(dt);
+
+        let mut dock_moving = false;
+        if self.config.dock_magnification {
+            for spring in self.dock_hover_springs.values_mut() {
+                if spring.step(dt) {
+                    dock_moving = true;
+                }
+            }
+        }
+
+        let mut needs_resize = false;
+        if self.overlay == ActiveOverlay::None
+            && self.rendered_overlay != ActiveOverlay::None
+            && self.overlay_anim.value() <= 0.02
+        {
+            self.overlay_anim.snap(0.0);
+            self.rendered_overlay = ActiveOverlay::None;
+            needs_resize = true;
+        }
+
+        let mut vis_dirty = false;
+        if self.rendered_overlay == ActiveOverlay::Home
+            && (self.media.is_playing || self.dashboard_tab == DashboardTab::Media)
+        {
+            let speed = if self.media.is_playing { 4.2 } else { 1.1 };
+            self.visualizer_phase = (self.visualizer_phase + dt * speed) % std::f32::consts::TAU;
+            vis_dirty = true;
+        }
 
         if self.focus_running && self.last_timer_tick.elapsed().as_secs() >= 1 {
             self.last_timer_tick = Instant::now();
@@ -208,18 +449,38 @@ impl AppState {
             }
         }
 
-        a || b
+        (a || b || c || d || dock_moving || vis_dirty, needs_resize)
     }
 
     pub fn handle_action(&mut self, action: UiAction) {
         match action {
             UiAction::ToggleOverlay(ov) => self.set_overlay(ov),
+            UiAction::SelectDashboardTab(tab) => {
+                self.dashboard_tab = tab;
+                let idx = tab.index() as f32;
+                if self.config.dock_magnification {
+                    self.dash_tab_spring.set_target(idx);
+                } else {
+                    self.dash_tab_spring.snap(idx);
+                }
+            }
             UiAction::SelectSettingsTab(tab) => {
                 self.settings_tab = tab;
+                let idx = tab.index() as f32;
+                if self.config.dock_magnification {
+                    self.settings_tab_spring.set_target(idx);
+                } else {
+                    self.settings_tab_spring.snap(idx);
+                }
             }
             UiAction::ActivateWindow(hwnd) => {
                 hyperui_win32::windows::activate_window(hwnd);
                 self.set_overlay(ActiveOverlay::None);
+            }
+            UiAction::CloseWindow(hwnd) => {
+                hyperui_win32::windows::close_window(hwnd);
+                self.windows.retain(|w| w.hwnd != hwnd);
+                self.dock_hover_springs.remove(&hwnd);
             }
             UiAction::LaunchApp(idx) => {
                 if let Some(app) = self.apps.get(idx) {
@@ -292,6 +553,30 @@ impl AppState {
                 let next = (self.config.glass_opacity as i16 + delta as i16).clamp(50, 100) as u8;
                 self.config.glass_opacity = next;
                 self.refresh_palette();
+                self.config.save();
+            }
+            UiAction::ToggleOverlayAnimations => {
+                self.config.overlay_animations = !self.config.overlay_animations;
+                if !self.config.overlay_animations {
+                    let target = if self.overlay != ActiveOverlay::None {
+                        1.0
+                    } else {
+                        0.0
+                    };
+                    self.overlay_anim.snap(target);
+                    self.rendered_overlay = self.overlay;
+                }
+                self.config.save();
+            }
+            UiAction::ToggleDockMagnification => {
+                self.config.dock_magnification = !self.config.dock_magnification;
+                if !self.config.dock_magnification {
+                    self.dock_hover_springs.clear();
+                    self.hovered_dock_index = None;
+                    self.dash_tab_spring.snap(self.dashboard_tab.index() as f32);
+                    self.settings_tab_spring
+                        .snap(self.settings_tab.index() as f32);
+                }
                 self.config.save();
             }
             UiAction::ToggleBarEdge => {
@@ -378,12 +663,16 @@ impl AppState {
     }
 }
 
-fn build_palette(config: &AppConfig, system_dark: bool) -> ThemePalette {
+fn build_palette(
+    config: &AppConfig,
+    system_dark: bool,
+    wallpaper_accent: Option<Rgba>,
+) -> ThemePalette {
     let mut palette = ThemePalette::build(
         config.theme,
         config.surface,
         system_dark,
-        Some(config.accent_preset.color()),
+        Some(config.accent_preset.resolve_color(wallpaper_accent)),
     );
     let alpha = (config.glass_opacity.clamp(50, 100) as f32) / 100.0;
     palette.surface_bg = palette.surface_bg.with_alpha(alpha);

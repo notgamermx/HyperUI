@@ -8,3 +8,6 @@ authors.workspace = true
 [dependencies]
 windows.workspace = true
 windows-core.workspace = true
+
+[build-dependencies]
+cc = "1"

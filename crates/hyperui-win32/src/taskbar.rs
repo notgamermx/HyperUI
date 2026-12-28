@@ -3,7 +3,7 @@
 use windows::core::{w, PCWSTR};
 use windows::Win32::Foundation::HWND;
 use windows::Win32::UI::WindowsAndMessaging::{
-    FindWindowExW, FindWindowW, ShowWindow, SW_HIDE, SW_SHOW,
+    FindWindowExW, FindWindowW, IsWindowVisible, ShowWindow, SW_HIDE, SW_SHOW,
 };
 
 /// Show all native Windows taskbars (`Shell_TrayWnd` and secondary monitor trays).
@@ -14,6 +14,37 @@ pub fn restore_taskbar() {
 /// Hide all native Windows taskbars.
 pub fn hide_taskbar() {
     set_taskbar_visible(false);
+}
+
+/// Re-hide any native Windows taskbar that Explorer automatically re-showed.
+/// Returns `true` if at least one taskbar was visible and had to be hidden again.
+pub fn ensure_taskbar_hidden() -> bool {
+    let mut rehidden = false;
+    unsafe {
+        if let Ok(primary) = FindWindowW(w!("Shell_TrayWnd"), PCWSTR::null()) {
+            if !primary.is_invalid() && IsWindowVisible(primary).as_bool() {
+                let _ = ShowWindow(primary, SW_HIDE);
+                rehidden = true;
+            }
+        }
+        let mut secondary = HWND::default();
+        while let Ok(found) = FindWindowExW(
+            HWND::default(),
+            secondary,
+            w!("Shell_SecondaryTrayWnd"),
+            PCWSTR::null(),
+        ) {
+            if found.is_invalid() {
+                break;
+            }
+            if IsWindowVisible(found).as_bool() {
+                let _ = ShowWindow(found, SW_HIDE);
+                rehidden = true;
+            }
+            secondary = found;
+        }
+    }
+    rehidden
 }
 
 fn set_taskbar_visible(visible: bool) {
