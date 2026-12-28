@@ -137,7 +137,7 @@ fn run_shell(trial_mode: bool) -> windows::core::Result<()> {
         lpfnWndProc: Some(wnd_proc),
         hInstance: hinstance.into(),
         hIcon: hyperui_win32::tray::load_app_icon(),
-        hIconSm: hyperui_win32::tray::load_app_icon(),
+        hIconSm: hyperui_win32::tray::load_app_icon_small(),
         hCursor: unsafe { LoadCursorW(None, IDC_ARROW)? },
         lpszClassName: HYPERUI_WINDOW_CLASS,
         ..Default::default()
@@ -148,6 +148,8 @@ fn run_shell(trial_mode: bool) -> windows::core::Result<()> {
             cbSize: std::mem::size_of::<WNDCLASSEXW>() as u32,
             lpfnWndProc: Some(backdrop_wnd_proc),
             hInstance: hinstance.into(),
+            hIcon: hyperui_win32::tray::load_app_icon(),
+            hIconSm: hyperui_win32::tray::load_app_icon_small(),
             hbrBackground: HBRUSH(GetStockObject(BLACK_BRUSH).0),
             lpszClassName: BACKDROP_WINDOW_CLASS,
             ..Default::default()

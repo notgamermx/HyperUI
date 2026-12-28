@@ -7,7 +7,8 @@ use windows::Win32::UI::Shell::{
     Shell_NotifyIconW, NIF_ICON, NIF_MESSAGE, NIF_TIP, NIM_ADD, NIM_DELETE, NOTIFYICONDATAW,
 };
 use windows::Win32::UI::WindowsAndMessaging::{
-    FindWindowW, LoadIconW, PostMessageW, HICON, IDI_APPLICATION, WM_APP,
+    FindWindowW, GetSystemMetrics, LoadImageW, PostMessageW, HICON, IMAGE_ICON, LR_SHARED,
+    SM_CXICON, SM_CXSMICON, SM_CYICON, SM_CYSMICON, WM_APP,
 };
 
 pub const HYPERUI_WINDOW_CLASS: PCWSTR = w!("HyperUIShellHostWindow");
@@ -15,18 +16,41 @@ pub const WM_HYPERUI_TRAY: u32 = WM_APP + 1;
 pub const WM_HYPERUI_QUIT: u32 = WM_APP + 2;
 pub const WM_HYPERUI_SHOW_SETTINGS: u32 = WM_APP + 3;
 
-/// Load the embedded HyperUI application icon (resource ID 1), falling back to the default app icon.
+/// Load the embedded HyperUI application icon (resource ID 1) at standard large icon size.
 #[allow(clippy::manual_dangling_ptr)]
 pub fn load_app_icon() -> HICON {
     unsafe {
         if let Ok(hinst) = GetModuleHandleW(None) {
-            if let Ok(icon) = LoadIconW(hinst, PCWSTR(1 as *const u16)) {
-                if !icon.is_invalid() {
-                    return icon;
+            let cx = GetSystemMetrics(SM_CXICON).max(32);
+            let cy = GetSystemMetrics(SM_CYICON).max(32);
+            if let Ok(handle) =
+                LoadImageW(hinst, PCWSTR(1 as *const u16), IMAGE_ICON, cx, cy, LR_SHARED)
+            {
+                if !handle.is_invalid() {
+                    return HICON(handle.0);
                 }
             }
         }
-        LoadIconW(None, IDI_APPLICATION).unwrap_or_default()
+        HICON::default()
+    }
+}
+
+/// Load the embedded HyperUI application icon (resource ID 1) at crisp small/tray icon size.
+#[allow(clippy::manual_dangling_ptr)]
+pub fn load_app_icon_small() -> HICON {
+    unsafe {
+        if let Ok(hinst) = GetModuleHandleW(None) {
+            let cx = GetSystemMetrics(SM_CXSMICON).max(16);
+            let cy = GetSystemMetrics(SM_CYSMICON).max(16);
+            if let Ok(handle) =
+                LoadImageW(hinst, PCWSTR(1 as *const u16), IMAGE_ICON, cx, cy, LR_SHARED)
+            {
+                if !handle.is_invalid() {
+                    return HICON(handle.0);
+                }
+            }
+        }
+        load_app_icon()
     }
 }
 
@@ -72,7 +96,7 @@ impl TrayIcon {
             uID: id,
             uFlags: NIF_ICON | NIF_MESSAGE | NIF_TIP,
             uCallbackMessage: WM_HYPERUI_TRAY,
-            hIcon: load_app_icon(),
+            hIcon: load_app_icon_small(),
             ..Default::default()
         };
         let wide: Vec<u16> = tooltip.encode_utf16().take(127).collect();

@@ -69,6 +69,8 @@ impl AppBar {
                 cbSize: std::mem::size_of::<WNDCLASSEXW>() as u32,
                 lpfnWndProc: Some(appbar_wnd_proc),
                 hInstance: hinst.into(),
+                hIcon: crate::tray::load_app_icon(),
+                hIconSm: crate::tray::load_app_icon_small(),
                 lpszClassName: APPBAR_CLASS,
                 ..Default::default()
             };
