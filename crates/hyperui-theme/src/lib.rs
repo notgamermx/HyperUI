@@ -131,6 +131,62 @@ pub fn extract_accent_from_rgb(rgb: &[u8]) -> Rgba {
     )
 }
 
+/// Ensure an accent color is vivid and legible (never muddy dark grey on dark wallpapers).
+pub fn ensure_vivid_accent(c: Rgba, is_dark: bool) -> Rgba {
+    let max_c = c.r.max(c.g).max(c.b);
+    let min_c = c.r.min(c.g).min(c.b);
+    let delta = max_c - min_c;
+    let sat = if max_c > 1e-4 { delta / max_c } else { 0.0 };
+
+    // If the extracted wallpaper color is nearly grey/achromatic, fall back to a crisp sky blue.
+    if sat < 0.14 || max_c < 0.08 {
+        return if is_dark {
+            Rgba::from_hex(0x60A5FA)
+        } else {
+            Rgba::from_hex(0x2563EB)
+        };
+    }
+
+    // Convert RGB -> HSV so we can clamp saturation and value into a vibrant, legible range.
+    let hue = if delta < 1e-5 {
+        0.0
+    } else if (max_c - c.r).abs() < 1e-5 {
+        60.0 * (((c.g - c.b) / delta).rem_euclid(6.0))
+    } else if (max_c - c.g).abs() < 1e-5 {
+        60.0 * (((c.b - c.r) / delta) + 2.0)
+    } else {
+        60.0 * (((c.r - c.g) / delta) + 4.0)
+    };
+
+    let target_s = if is_dark {
+        sat.clamp(0.55, 0.85)
+    } else {
+        sat.clamp(0.62, 0.90)
+    };
+    let target_v = if is_dark {
+        max_c.clamp(0.86, 0.98)
+    } else {
+        max_c.clamp(0.52, 0.72)
+    };
+
+    hsv_to_rgba(hue, target_s, target_v, 1.0)
+}
+
+fn hsv_to_rgba(h: f32, s: f32, v: f32, a: f32) -> Rgba {
+    let c = v * s;
+    let x = c * (1.0 - ((h / 60.0) % 2.0 - 1.0).abs());
+    let m = v - c;
+    let (r1, g1, b1) = match h as i32 {
+        0..=59 => (c, x, 0.0),
+        60..=119 => (x, c, 0.0),
+        120..=179 => (0.0, c, x),
+        180..=239 => (0.0, x, c),
+        240..=299 => (x, 0.0, c),
+        _ => (c, 0.0, x),
+    };
+    Rgba::new(r1 + m, g1 + m, b1 + m, a)
+}
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "lowercase")]
 pub enum ThemeMode {
@@ -181,11 +237,7 @@ impl ThemePalette {
             ThemeMode::Auto => system_dark,
         };
         let raw_accent = accent.unwrap_or_else(|| Rgba::from_hex(0x5B9BFF));
-        let accent = if is_dark {
-            raw_accent.mix(Rgba::WHITE, 0.16)
-        } else {
-            raw_accent.mix(Rgba::BLACK, 0.14)
-        };
+        let accent = ensure_vivid_accent(raw_accent, is_dark);
 
         if is_dark {
             let base = match style {

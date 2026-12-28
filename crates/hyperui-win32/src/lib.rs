@@ -7,6 +7,7 @@ pub mod clipboard;
 pub mod media;
 pub mod native;
 pub mod startup;
+pub mod system;
 pub mod taskbar;
 pub mod telemetry;
 pub mod tray;

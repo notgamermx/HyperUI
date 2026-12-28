@@ -905,6 +905,76 @@ impl<'a> Canvas<'a> {
         }
     }
 
+    /// Draw a modern Windows 11 pill toggle switch with circular thumb knob.
+    pub fn draw_toggle_switch(&self, rect: Rect, enabled: bool, track_off: Rgba, accent: Rgba) {
+        let r = rect.h * 0.5;
+        if enabled {
+            self.fill_rounded_rect(rect, r, accent);
+        } else {
+            self.fill_rounded_rect(rect, r, track_off);
+            self.stroke_rounded_rect(rect.inset(0.5, 0.5), r, 1.1, Rgba::WHITE.with_alpha(0.18));
+        }
+        let knob_r = (rect.h * 0.36).max(4.0);
+        let knob_x = if enabled {
+            rect.right() - rect.h * 0.5
+        } else {
+            rect.x + rect.h * 0.5
+        };
+        let knob_color = if enabled {
+            Rgba::from_hex(0x0B1014)
+        } else {
+            Rgba::WHITE.with_alpha(0.85)
+        };
+        self.fill_circle(Point::new(knob_x, rect.center().y), knob_r, knob_color);
+    }
+
+    /// Draw a crisp vector Bluetooth icon.
+    pub fn draw_bluetooth_icon(&self, rect: Rect, color: Rgba) {
+        let cx = rect.center().x;
+        let cy = rect.center().y;
+        let h = rect.h * 0.44;
+        let w = rect.w * 0.28;
+        let top = Point::new(cx, cy - h);
+        let bot = Point::new(cx, cy + h);
+        let r_top = Point::new(cx + w, cy - h * 0.45);
+        let r_bot = Point::new(cx + w, cy + h * 0.45);
+        let l_top = Point::new(cx - w * 0.85, cy - h * 0.42);
+        let l_bot = Point::new(cx - w * 0.85, cy + h * 0.42);
+
+        self.draw_line(top, bot, 1.5, color);
+        self.draw_line(top, r_top, 1.5, color);
+        self.draw_line(r_top, l_bot, 1.5, color);
+        self.draw_line(bot, r_bot, 1.5, color);
+        self.draw_line(r_bot, l_top, 1.5, color);
+    }
+
+    /// Draw a crisp vector airplane / flight-mode icon.
+    pub fn draw_airplane_icon(&self, rect: Rect, color: Rgba) {
+        let c = rect.center();
+        let s = rect.w.min(rect.h) * 0.40;
+        // Fuselage
+        self.draw_line(Point::new(c.x - s, c.y), Point::new(c.x + s, c.y), 1.8, color);
+        // Main wings
+        self.draw_line(Point::new(c.x + s * 0.15, c.y), Point::new(c.x - s * 0.25, c.y - s * 0.85), 1.8, color);
+        self.draw_line(Point::new(c.x + s * 0.15, c.y), Point::new(c.x - s * 0.25, c.y + s * 0.85), 1.8, color);
+        // Tail
+        self.draw_line(Point::new(c.x - s * 0.72, c.y), Point::new(c.x - s * 0.95, c.y - s * 0.42), 1.5, color);
+        self.draw_line(Point::new(c.x - s * 0.72, c.y), Point::new(c.x - s * 0.95, c.y + s * 0.42), 1.5, color);
+    }
+
+    /// Draw a crisp vector brightness / sun-dot icon.
+    pub fn draw_brightness_icon(&self, rect: Rect, color: Rgba) {
+        let c = rect.center();
+        let r = rect.w.min(rect.h) * 0.20;
+        self.stroke_circle(c, r, 1.5, color);
+        for i in 0..8 {
+            let a = (i as f32) * std::f32::consts::FRAC_PI_4;
+            let p0 = Point::new(c.x + (r * 1.55) * a.cos(), c.y + (r * 1.55) * a.sin());
+            let p1 = Point::new(c.x + (r * 2.15) * a.cos(), c.y + (r * 2.15) * a.sin());
+            self.draw_line(p0, p1, 1.4, color);
+        }
+    }
+
     /// Draw a circular ring progress gauge (full smooth track circle + round-capped progress arc).
     pub fn draw_ring_gauge(&self, center: Point, radius: f32, fraction: f32, track: Rgba, fill: Rgba) {
         self.stroke_circle(center, radius, 2.6, track);
