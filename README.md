@@ -1,39 +1,38 @@
 # HyperUI
 
-A floating glass bar, home panel, Start menu, Quick Settings, and live Alt+Tab window switcher for Windows 11, written in Rust and drawn directly by the Windows Compositor.
+A clean-room Windows 11 floating glass shell written in Rust using Direct2D, DirectWrite, DWM, and `Windows.UI.Composition`.
 
-(GPL-3.0 / MIT-or-Apache-2.0).
+## Features
 
-## Highlights
-
-- **Floating glass bar:** Real Windows 11 `Windows.UI.Composition` blurred glass islands (apps, date & weather, RAM, CPU, disks, network, AI limits, GitHub activity, screen time, wallpaper) with wallpaper-adaptive colors, dark & light themes, dock magnification, live DWM window previews, and spring physics.
-- **Central morphing pill:** Shows live music with a sound wave, timers, notifications, volume, camera/mic status, and expands into the Home panel (media controls, timer, focus mode, clipboard/file stash, to-do list, calendar).
-- **Start & search, Alt+Tab, Win+V clipboard, Quick Settings:** Native replacements for the Windows 11 shell UI with Direct2D / DirectWrite (`Segoe UI Variable`) rendering and zero-CPU idle sleeping.
-- **Safe trial mode (`--try`):** Run `hyperui.exe --try` to test it beside your existing Windows taskbar without hiding anything or capturing keys.
+- **Floating glass bar:** Borderless glass islands for running apps (with live DWM hover previews), clock & date, and live CPU/RAM/disk/network telemetry, with wallpaper-adaptive dark/light and tonal themes.
+- **Central morphing pill & Home panel:** Compact live status pill (media playback, timer, volume/status) that expands into a Home panel with media transport controls, countdown timer/focus mode, quick to-do list, calendar, and text/file stash.
+- **Start & instant search:** Indexed app launcher with fuzzy search and built-in math calculator.
+- **Alt+Tab live switcher & Win+V clipboard:** Live DWM thumbnail window switcher and native clipboard history picker.
+- **Quick Settings & Settings UI:** Audio volume, power/battery status, quick system controls, and persistent TOML configuration (`%APPDATA%\HyperUI\config.toml`).
+- **Safe trial mode (`--try`):** Test HyperUI alongside the native Windows taskbar without hiding it or installing global key hooks.
 
 ## Usage
 
 ```powershell
-# Try safely beside the Windows taskbar (changes nothing)
+# Safe trial mode beside the native Windows taskbar
 .\hyperui.exe --try
 
-# Start normally (or open settings if already running)
+# Launch normally
 .\hyperui.exe
 
-# Quit or restore the Windows taskbar
+# Cleanly quit or restore the native Windows taskbar
 .\hyperui.exe --quit
 .\hyperui.exe --restore
 ```
 
-## Workspace layout
+## Workspace Structure
 
-- `crates/motion` — Interruptible springs (MIT OR Apache-2.0)
-- `crates/shapes` — Colors, wallpaper palettes, rectangles (MIT OR Apache-2.0)
-- `crates/compose` — Windows Compositor glass, shadows, Direct2D/DirectWrite text, live DWM thumbnails (MIT OR Apache-2.0)
-- `crates/core` — Platform-independent shell logic, settings, search, parsers (GPL-3.0-only)
-- `crates/platform` — Win32/WinRT integration for windows, audio, media, network, notifications, taskbar (GPL-3.0-only)
-- `crates/shell` (`hyperui`) — Main shell binary (GPL-3.0-only)
+- `crates/hyperui-anim` — Spring dynamics, easing curves, and idle-aware frame clock
+- `crates/hyperui-theme` — Color spaces, dark/light/tonal themes, wallpaper accent sampling, and layout geometry
+- `crates/hyperui-render` — Direct2D/DirectWrite renderer, DWM glass & live thumbnails, and borderless host surfaces
+- `crates/hyperui-win32` — Native Windows 11 integration (window enumeration, taskbar safety guard, hotkeys, audio, media, clipboard, telemetry, app indexing, system tray)
+- `crates/hyperui-app` (`hyperui`) — Main executable, state machine, TOML config, search/calculator/tasks, and UI views
 
 ## License
 
-HyperUI is licensed under the [GNU GPL v3.0](LICENSE). See [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md) for upstream Smooth attribution.
+MIT — see [LICENSE](LICENSE).

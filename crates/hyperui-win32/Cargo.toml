@@ -1,0 +1,10 @@
+[package]
+name = "hyperui-win32"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+authors.workspace = true
+
+[dependencies]
+windows.workspace = true
+windows-core.workspace = true

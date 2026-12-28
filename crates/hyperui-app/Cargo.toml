@@ -1,0 +1,20 @@
+[package]
+name = "hyperui"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+authors.workspace = true
+
+[[bin]]
+name = "hyperui"
+path = "src/main.rs"
+
+[dependencies]
+hyperui-anim.workspace = true
+hyperui-theme.workspace = true
+hyperui-render.workspace = true
+hyperui-win32.workspace = true
+serde.workspace = true
+toml.workspace = true
+windows.workspace = true
+windows-core.workspace = true

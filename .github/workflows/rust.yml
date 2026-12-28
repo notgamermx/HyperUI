@@ -15,6 +15,6 @@ jobs:
     steps:
     - uses: actions/checkout@v4
     - name: Build platform-independent crates
-      run: cargo build -p smooth-motion -p smooth-shapes -p smooth-core
+      run: cargo build -p hyperui-anim -p hyperui-theme
     - name: Run platform-independent tests
-      run: cargo test -p smooth-motion -p smooth-shapes -p smooth-core
+      run: cargo test -p hyperui-anim -p hyperui-theme

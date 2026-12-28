@@ -9,7 +9,7 @@ on:
       version:
         description: "Semantic version to publish (without the v prefix)"
         required: true
-        default: "0.4.0"
+        default: "0.1.1"
         type: string
 
 permissions:
@@ -42,7 +42,7 @@ jobs:
         run: |
           $version = (Select-String -Path Cargo.toml -Pattern '^version = "([^"]+)"' | Select-Object -First 1).Matches.Groups[1].Value
           $zipName = "HyperUI-$version-windows-x64.zip"
-          Compress-Archive -Path target/release/hyperui.exe, README.md, CHANGELOG.md, LICENSE, THIRD_PARTY_NOTICES.md -DestinationPath $zipName -Force
+          Compress-Archive -Path target/release/hyperui.exe, README.md, CHANGELOG.md, LICENSE -DestinationPath $zipName -Force
           $zipHash = (Get-FileHash -Path $zipName -Algorithm SHA256).Hash.ToLower()
           $exeHash = (Get-FileHash -Path target/release/hyperui.exe -Algorithm SHA256).Hash.ToLower()
           @(
