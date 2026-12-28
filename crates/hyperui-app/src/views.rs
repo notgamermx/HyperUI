@@ -1438,7 +1438,7 @@ fn render_month_calendar(
             col_w,
             row_h,
         );
-        let day_offset = slot as i32 - first_dow as i32 + 1;
+        let day_offset = slot - first_dow as i32 + 1;
         let (day_num, in_month) = if day_offset < 1 {
             (days_prev + day_offset, false)
         } else if day_offset > days_this {

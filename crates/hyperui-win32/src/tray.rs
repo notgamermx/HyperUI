@@ -16,6 +16,7 @@ pub const WM_HYPERUI_QUIT: u32 = WM_APP + 2;
 pub const WM_HYPERUI_SHOW_SETTINGS: u32 = WM_APP + 3;
 
 /// Load the embedded HyperUI application icon (resource ID 1), falling back to the default app icon.
+#[allow(clippy::manual_dangling_ptr)]
 pub fn load_app_icon() -> HICON {
     unsafe {
         if let Ok(hinst) = GetModuleHandleW(None) {

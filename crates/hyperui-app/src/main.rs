@@ -678,10 +678,11 @@ unsafe extern "system" fn wnd_proc(
                         }
                         rt.state.media = hyperui_win32::media::poll_media_info();
                         repaint = true;
-                    } else if wparam.0 == TIMER_TASKBAR_ID && !rt.state.trial_mode {
-                        if hyperui_win32::taskbar::ensure_taskbar_hidden() {
-                            reassert_topmost = true;
-                        }
+                    } else if wparam.0 == TIMER_TASKBAR_ID
+                        && !rt.state.trial_mode
+                        && hyperui_win32::taskbar::ensure_taskbar_hidden()
+                    {
+                        reassert_topmost = true;
                     }
                 }
             });
