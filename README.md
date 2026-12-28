@@ -1,58 +1,140 @@
 <p align="center">
-  <img src="docs/assets/logo.png" alt="HyperUI Logo" width="112" />
+  <img src="docs/assets/logo.png" alt="HyperUI logo" width="112" />
 </p>
 
 <h1 align="center">HyperUI</h1>
 
 <p align="center">
-  A clean-room Windows 11 floating liquid-glass shell written in Rust using Direct2D, DirectWrite, DWM, and <code>Windows.UI.Composition</code>.
+  A native Windows 11 desktop shell with a floating liquid-glass interface.
 </p>
 
 <p align="center">
   <img src="docs/assets/demo.gif" alt="HyperUI animated demo" width="880" />
 </p>
 
-## Screenshots
+<p align="center">
+  <a href="#features">Features</a> ·
+  <a href="#getting-started">Getting started</a> ·
+  <a href="#architecture">Architecture</a> ·
+  <a href="CONTRIBUTING.md">Contributing</a> ·
+  <a href="SECURITY.md">Security</a>
+</p>
 
-| Media Hub & Floating Glass Bar | Workspaces & Active Windows |
-| :---: | :---: |
-| ![Media Hub](docs/assets/preview-media-hub.png) | ![Workspaces](docs/assets/preview-workspaces.png) |
-| **Quick Settings & Live Theme Controls** | **Light Mode & Adaptive Glass** |
-| ![Quick Settings](docs/assets/preview-quick-settings.png) | ![Light Mode](docs/assets/preview-light-mode.png) |
+HyperUI is an experimental, native Windows desktop environment built in Rust. It combines a floating system bar, interactive status surfaces, window and workspace tools, and configurable glass styling. The project uses Windows APIs and native rendering technologies rather than a web-based desktop UI.
+
+> **Platform:** Windows 11 (x64). HyperUI is under active development; features and behavior may change between releases.
+
+## Preview
+
+| Media hub and floating bar | Workspaces and active windows |
+|:---:|:---:|
+| ![Media hub](docs/assets/preview-media-hub.png) | ![Workspaces](docs/assets/preview-workspaces.png) |
+| **Quick settings and theme controls** | **Light mode and adaptive glass** |
+| ![Quick settings](docs/assets/preview-quick-settings.png) | ![Light mode](docs/assets/preview-light-mode.png) |
 
 ## Features
 
-- **Floating liquid-glass bar & AppBar reservation:** Borderless glass capsules for live CPU sparkline telemetry, Wi-Fi/volume/battery/clock status, central morphing pill, running apps dock, Clipboard History button, and RAM/focus ring orb — with native Windows AppBar space reservation so maximized windows stop above the bar, optional edge Auto-hide, and wallpaper-adaptive dark/light/tonal themes.
-- **Real DWM Acrylic/Mica blur & spring physics:** Hardware-accelerated Direct2D spring open/close animations paired with Windows 11 DWM backdrop blur (`apply_glass_backdrop`) behind active popups, dock icon hover lift & magnification, and spring-sliding tab indicators.
-- **Interactive controls:** Click-and-drag volume sliders on the bar and Quick Settings, mouse-wheel volume control (`±4%` over Status/Center pill/Quick Settings), and middle-click on any dock app icon to close its window.
-- **Central morphing pill & Home hub:** Compact live status pill (media playback with album art, focus timer with completion chime & alert banner, or draggable volume slider) that expands into a 4-tab hub (`Dashboard`, `Media`, `Performance`, `Workspaces`) featuring real album art, click-to-seek song progress with `MM:SS` timestamps, radial audio visualizer, inline Quick Tasks (add/check/delete), calendar, and active window management.
-- **Start & instant search:** Indexed app launcher (`Alt + Space`) with fuzzy search and built-in math calculator.
-- **Live window switcher & clipboard history:** Live DWM thumbnail window switcher (`Ctrl + Shift + Tab`) and native clipboard history picker (`Ctrl + Shift + V`).
-- **Quick Settings & 4-tab Settings UI:** Audio volume, power/battery status, theme/surface/accent customization, per-island visibility toggles, and persistent TOML configuration (`%APPDATA%\HyperUI\config.toml`).
-- **Safe trial mode (`--try`):** Test HyperUI alongside the native Windows taskbar without hiding it or installing global key hooks.
+- **Floating glass bar:** A borderless desktop bar with system status, CPU telemetry, battery, Wi-Fi, volume, clock, running apps, and a central interactive pill.
+- **Native desktop integration:** Windows AppBar reservation, optional edge auto-hide, DWM-backed backdrop effects, live window thumbnails, and native window enumeration.
+- **Adaptive appearance:** Dark, light, and tonal surfaces with accent customization and wallpaper-aware color sampling.
+- **Media and focus hub:** Album artwork, playback progress and seeking, audio visualization, and a focus timer with completion alerts.
+- **Window and workspace tools:** Active-window management, a live window switcher, and dock interactions.
+- **Quick settings:** Audio and power status, theme controls, surface and accent customization, and per-island visibility settings.
+- **Launcher and utilities:** Indexed application search with `Alt + Space`, fuzzy matching, and a built-in calculator.
+- **Clipboard history:** A native picker opened with `Ctrl + Shift + V`.
+- **Persistent configuration:** TOML settings stored at `%APPDATA%\HyperUI\config.toml`.
+- **Safe trial mode:** Run with `--try` to test alongside the native Windows taskbar.
 
-## Usage
+## Getting started
+
+### Requirements
+
+- Windows 11, 64-bit
+- Stable Rust toolchain (Rust 2021 edition)
+- Rust target: `x86_64-pc-windows-msvc`
+- Visual Studio C++ Build Tools / MSVC toolchain
+- Windows SDK compatible with the installed toolchain
+
+### Build from source
+
+1. Install [Rust](https://www.rust-lang.org/tools/install) and the Visual Studio C++ Build Tools.
+2. Clone the repository:
+
+   ```powershell
+   git clone https://github.com/notgamermx/HyperUI.git
+   cd HyperUI
+   ```
+
+3. Build the workspace:
+
+   ```powershell
+   cargo build --workspace
+   ```
+
+4. Run the application in safe trial mode:
+
+   ```powershell
+   cargo run -p hyperui -- --try
+   ```
+
+The executable is produced by the `hyperui` package. A prebuilt installer or binary is not assumed to be available; check the [Releases](https://github.com/notgamermx/HyperUI/releases) page for published builds.
+
+### Runtime commands
+
+Run these from the directory containing `hyperui.exe`:
 
 ```powershell
-# Safe trial mode beside the native Windows taskbar
+# Test alongside the native Windows taskbar
 .\hyperui.exe --try
 
 # Launch normally
 .\hyperui.exe
 
-# Cleanly quit or restore the native Windows taskbar
+# Quit HyperUI or restore the native taskbar
 .\hyperui.exe --quit
 .\hyperui.exe --restore
 ```
 
-## Workspace Structure
+Use `--try` when evaluating changes. It is designed to keep the native taskbar visible and avoid installing global key hooks during trial use.
 
-- `crates/hyperui-anim` — Spring dynamics, easing curves, and idle-aware frame clock
-- `crates/hyperui-theme` — Color spaces, dark/light/tonal themes, wallpaper accent sampling, and layout geometry
-- `crates/hyperui-render` — Direct2D/DirectWrite renderer, DWM glass & live thumbnails, and borderless host surfaces
-- `crates/hyperui-win32` — Native Windows 11 integration (window enumeration, native icon & wallpaper extraction, taskbar safety guard, hotkeys, audio, media, clipboard, telemetry, app indexing, system tray)
-- `crates/hyperui-app` (`hyperui`) — Main executable, state machine, TOML config, search/calculator/tasks, and UI views
+## Architecture
+
+HyperUI is organized as a Cargo workspace:
+
+| Crate | Responsibility |
+|---|---|
+| `hyperui-anim` | Spring dynamics, easing curves, and idle-aware frame timing |
+| `hyperui-theme` | Color spaces, theme palettes, wallpaper accent sampling, and layout geometry |
+| `hyperui-render` | Direct2D/DirectWrite rendering, DWM effects, live thumbnails, and host surfaces |
+| `hyperui-win32` | Windows integration: windows, icons, taskbar guard, hotkeys, audio, media, clipboard, telemetry, app indexing, and tray |
+| `hyperui` | Application entry point, state management, TOML configuration, search, calculator, tasks, and views |
+
+The interface is implemented in Rust and integrates with Windows through native APIs, including Direct2D, DirectWrite, DWM, and Windows.UI.Composition.
+
+## Development checks
+
+Before opening a pull request, run:
+
+```powershell
+cargo fmt --all -- --check
+cargo test --workspace
+cargo build --workspace
+```
+
+For contribution requirements and review expectations, see [CONTRIBUTING.md](CONTRIBUTING.md).
+
+## Roadmap and feedback
+
+HyperUI is evolving. Bug reports, reproducible issues, thoughtful feature proposals, and implementation improvements are welcome. Before opening an issue, check existing issues to avoid duplicates and include your Windows version, steps to reproduce, and relevant logs or screenshots.
+
+- [Report a bug or request a feature](https://github.com/notgamermx/HyperUI/issues)
+- [View releases](https://github.com/notgamermx/HyperUI/releases)
+- [Read the security policy](SECURITY.md)
+
+## Community
+
+Participation is subject to the [Code of Conduct](CODE_OF_CONDUCT.md). Contributions are governed by the project's [contribution guidelines](CONTRIBUTING.md).
 
 ## License
 
-MIT — see [LICENSE](LICENSE).
+HyperUI is released under the [MIT License](LICENSE). See the license file for the exact terms.
