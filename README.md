@@ -39,10 +39,10 @@ HyperUI is an experimental, native Windows desktop environment built in Rust. It
 - **Adaptive appearance:** Dark, light, and tonal surfaces with accent customization and wallpaper-aware color sampling.
 - **Media and focus hub:** Album artwork, playback progress and seeking, audio visualization, and a focus timer with completion alerts.
 - **Window and workspace tools:** Active-window management, a live window switcher, and dock interactions.
-- **Quick settings:** Audio and power status, theme controls, surface and accent customization, and per-island visibility settings.
+- **Quick settings & system controls:** 3×2 control tiles (live Wi-Fi & Bluetooth toggles via WinRT, Airplane/Network, Night Light, Theme, Focus), unified Volume & Screen Brightness sliders, battery status, and Sleep/Lock/Settings/Quit actions.
+- **5-tab Settings panel:** `General`, `Appearance`, `Islands`, `System` (Wi-Fi/Bluetooth switches & Windows Settings deep links), and `Shortcuts` with modern pill toggle switches and persistent TOML configuration (`%APPDATA%\HyperUI\config.toml`).
 - **Launcher and utilities:** Indexed application search with `Alt + Space`, fuzzy matching, and a built-in calculator.
-- **Clipboard history:** A native picker opened with `Ctrl + Shift + V`.
-- **Persistent configuration:** TOML settings stored at `%APPDATA%\HyperUI\config.toml`.
+- **Clipboard history:** A native picker opened with `Ctrl + Shift + V` or the bar's Clipboard button.
 - **Safe trial mode:** Run with `--try` to test alongside the native Windows taskbar.
 
 ## Getting started
@@ -106,7 +106,7 @@ HyperUI is organized as a Cargo workspace:
 | `hyperui-anim` | Spring dynamics, easing curves, and idle-aware frame timing |
 | `hyperui-theme` | Color spaces, theme palettes, wallpaper accent sampling, and layout geometry |
 | `hyperui-render` | Direct2D/DirectWrite rendering, DWM effects, live thumbnails, and host surfaces |
-| `hyperui-win32` | Windows integration: windows, icons, taskbar guard, hotkeys, audio, media, clipboard, telemetry, app indexing, and tray |
+| `hyperui-win32` | Windows integration: AppBar, windows, icons, taskbar guard, hotkeys, audio, Wi-Fi/Bluetooth radios, brightness, media, clipboard, telemetry, app indexing, and tray |
 | `hyperui` | Application entry point, state management, TOML configuration, search, calculator, tasks, and views |
 
 The interface is implemented in Rust and integrates with Windows through native APIs, including Direct2D, DirectWrite, DWM, and Windows.UI.Composition.
