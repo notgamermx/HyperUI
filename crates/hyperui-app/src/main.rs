@@ -109,6 +109,8 @@ fn run_shell(trial_mode: bool) -> windows::core::Result<()> {
         style: CS_HREDRAW | CS_VREDRAW,
         lpfnWndProc: Some(wnd_proc),
         hInstance: hinstance.into(),
+        hIcon: hyperui_win32::tray::load_app_icon(),
+        hIconSm: hyperui_win32::tray::load_app_icon(),
         hCursor: unsafe { LoadCursorW(None, IDC_ARROW)? },
         lpszClassName: HYPERUI_WINDOW_CLASS,
         ..Default::default()

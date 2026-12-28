@@ -1,6 +1,12 @@
-# HyperUI
+<p align="center">
+  <img src="docs/assets/logo.png" alt="HyperUI Logo" width="112" />
+</p>
 
-A clean-room Windows 11 floating liquid-glass shell written in Rust using Direct2D, DirectWrite, DWM, and `Windows.UI.Composition`.
+<h1 align="center">HyperUI</h1>
+
+<p align="center">
+  A clean-room Windows 11 floating liquid-glass shell written in Rust using Direct2D, DirectWrite, DWM, and <code>Windows.UI.Composition</code>.
+</p>
 
 <p align="center">
   <img src="docs/assets/demo.gif" alt="HyperUI animated demo" width="880" />
