@@ -1,5 +1,14 @@
 # Changelog
 
+## 0.1.4 — AppBar Space, Album Art, Real Media Seek & DWM Blur
+
+- **Windows AppBar space reservation**: Registers a native `SHAppBarMessage` AppBar so maximized windows (Spotify, browsers, editors) stop cleanly above HyperUI instead of being covered by the bar.
+- **Album art & real song progress**: Fetches and decodes GSMTC session thumbnails via WIC into rounded/circular album art across the Media tab, Dashboard card, and center pill, paired with real `MM:SS` current/total timestamps and click-to-seek playback scrubbing.
+- **Real Windows 11 DWM glass blur & clearer popups**: Activates `apply_glass_backdrop` (hardware Acrylic/Mica blur) behind active overlays and darkens popup surfaces so underlying text never bleeds through.
+- **Working Auto-hide Bar & Clipboard History button**: Spring-animated edge auto-hide with cursor reveal and click-through when hidden, plus a dedicated Clipboard History pill button on the bar controlled by Settings → Islands.
+- **Reliable keyboard focus & sticky Restore Taskbar**: Requests Windows keyboard focus when opening overlays (`Alt + Space`, `Ctrl + Shift + V`, `Ctrl + Shift + Tab`) so typing immediately goes to HyperUI; **Restore Taskbar** now persists in normal mode and toggles cleanly between Restore/Hide.
+- **Quick Tasks CRUD, Focus Timer alert & user initial**: Add and delete Quick Tasks inline, hear a Windows notification chime + visual banner when the Focus Timer finishes, and see your real Windows username and initial in the Dashboard profile card.
+
 ## 0.1.3 — Spring Animations & Interactive Controls
 
 - Smooth Direct2D spring open/close animations (slide, scale, and group opacity fade) for all overlays, including synchronized DWM thumbnail fades in the Window Switcher.

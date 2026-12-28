@@ -22,10 +22,10 @@
 
 ## Features
 
-- **Floating liquid-glass bar:** Borderless glass capsules for live CPU sparkline telemetry, Wi-Fi/volume/battery/clock status, central morphing pill, running apps dock, and RAM/focus ring orb — with wallpaper-adaptive dark/light and tonal themes.
-- **Spring physics & smooth motion:** Hardware-accelerated Direct2D spring open/close animations (slide, scale, and composited opacity fade) for all overlays, dock icon hover lift & magnification, and spring-sliding tab indicators — all configurable in **Settings → Appearance**.
+- **Floating liquid-glass bar & AppBar reservation:** Borderless glass capsules for live CPU sparkline telemetry, Wi-Fi/volume/battery/clock status, central morphing pill, running apps dock, Clipboard History button, and RAM/focus ring orb — with native Windows AppBar space reservation so maximized windows stop above the bar, optional edge Auto-hide, and wallpaper-adaptive dark/light/tonal themes.
+- **Real DWM Acrylic/Mica blur & spring physics:** Hardware-accelerated Direct2D spring open/close animations paired with Windows 11 DWM backdrop blur (`apply_glass_backdrop`) behind active popups, dock icon hover lift & magnification, and spring-sliding tab indicators.
 - **Interactive controls:** Click-and-drag volume sliders on the bar and Quick Settings, mouse-wheel volume control (`±4%` over Status/Center pill/Quick Settings), and middle-click on any dock app icon to close its window.
-- **Central morphing pill & Home hub:** Compact live status pill (media playback, focus timer, or draggable volume slider) that expands into a 4-tab hub (`Dashboard`, `Media`, `Performance`, `Workspaces`) with live audio visualizer, countdown focus timer, to-do list, calendar, and active window management.
+- **Central morphing pill & Home hub:** Compact live status pill (media playback with album art, focus timer with completion chime & alert banner, or draggable volume slider) that expands into a 4-tab hub (`Dashboard`, `Media`, `Performance`, `Workspaces`) featuring real album art, click-to-seek song progress with `MM:SS` timestamps, radial audio visualizer, inline Quick Tasks (add/check/delete), calendar, and active window management.
 - **Start & instant search:** Indexed app launcher (`Alt + Space`) with fuzzy search and built-in math calculator.
 - **Live window switcher & clipboard history:** Live DWM thumbnail window switcher (`Ctrl + Shift + Tab`) and native clipboard history picker (`Ctrl + Shift + V`).
 - **Quick Settings & 4-tab Settings UI:** Audio volume, power/battery status, theme/surface/accent customization, per-island visibility toggles, and persistent TOML configuration (`%APPDATA%\HyperUI\config.toml`).
