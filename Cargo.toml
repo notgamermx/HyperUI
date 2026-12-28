@@ -9,7 +9,7 @@ members = [
 ]
 
 [workspace.package]
-version = "0.1.4"
+version = "0.1.5"
 edition = "2021"
 license = "MIT"
 authors = ["HyperUI Contributors"]
@@ -26,6 +26,7 @@ windows-core = "0.58"
 [workspace.dependencies.windows]
 version = "0.58"
 features = [
+  "Devices_Radios",
   "Foundation",
   "Foundation_Collections",
   "Foundation_Numerics",

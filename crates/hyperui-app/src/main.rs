@@ -183,6 +183,8 @@ fn run_shell(trial_mode: bool) -> windows::core::Result<()> {
     state.windows = hyperui_win32::windows::enumerate_app_windows(own_pid);
     state.apps = hyperui_win32::apps::scan_start_menu_apps();
     state.audio = hyperui_win32::audio::get_audio_state();
+    state.radios = hyperui_win32::system::poll_radio_status();
+    state.brightness_percent = hyperui_win32::system::get_brightness_percent();
     state.update_media(hyperui_win32::media::poll_media_info());
     if let Some(clip) = hyperui_win32::clipboard::read_clipboard_text() {
         state.record_clipboard(clip);
@@ -523,6 +525,7 @@ unsafe extern "system" fn wnd_proc(
                     let logical = Point::new(pt.x as f32 / scale, pt.y as f32 / scale);
                     hit_ui = rt.state.overlay != ActiveOverlay::None
                         || rt.state.dragging_volume_rect.is_some()
+                        || rt.state.dragging_brightness_rect.is_some()
                         || rt
                             .state
                             .interactive_regions
@@ -556,6 +559,10 @@ unsafe extern "system" fn wnd_proc(
                         let frac = ((pt.x - slider.x) / slider.w.max(1.0)).clamp(0.0, 1.0);
                         let pct = (frac * 100.0).round() as u8;
                         rt.state.set_volume_live(pct);
+                    } else if let Some(slider) = rt.state.dragging_brightness_rect {
+                        let frac = ((pt.x - slider.x) / slider.w.max(1.0)).clamp(0.0, 1.0);
+                        let pct = (frac * 100.0).round() as u8;
+                        rt.state.set_brightness_live(pct);
                     }
                     rt.state.update_dock_hover_targets();
                 }
@@ -597,6 +604,14 @@ unsafe extern "system" fn wnd_proc(
                         let pct = (frac * 100.0).round() as u8;
                         rt.state.set_volume_live(pct);
                         started_drag = true;
+                    } else if let Some(slider) = rt.state.brightness_slider_rect {
+                        if slider.contains(pt) {
+                            rt.state.dragging_brightness_rect = Some(slider);
+                            let frac = ((pt.x - slider.x) / slider.w.max(1.0)).clamp(0.0, 1.0);
+                            let pct = (frac * 100.0).round() as u8;
+                            rt.state.set_brightness_live(pct);
+                            started_drag = true;
+                        }
                     } else if let Some(seek_r) = rt.state.media_seek_rect {
                         if seek_r.contains(pt) {
                             let frac = ((pt.x - seek_r.x) / seek_r.w.max(1.0)).clamp(0.0, 1.0);
@@ -625,7 +640,9 @@ unsafe extern "system" fn wnd_proc(
             RUNTIME.with(|slot| {
                 let mut borrow = slot.borrow_mut();
                 if let Some(rt) = borrow.as_mut() {
-                    if rt.state.dragging_volume_rect.take().is_some() {
+                    if rt.state.dragging_volume_rect.take().is_some()
+                        || rt.state.dragging_brightness_rect.take().is_some()
+                    {
                         was_dragging = true;
                         return;
                     }
@@ -871,6 +888,7 @@ unsafe extern "system" fn wnd_proc(
                             let pinned_open = rt.state.overlay != ActiveOverlay::None
                                 || rt.state.rendered_overlay != ActiveOverlay::None
                                 || rt.state.dragging_volume_rect.is_some()
+                                || rt.state.dragging_brightness_rect.is_some()
                                 || rt.state.is_focus_alert_active();
                             if pinned_open {
                                 rt.state.auto_hide_leave_at = None;
@@ -927,6 +945,7 @@ unsafe extern "system" fn wnd_proc(
                         if rt.state.dragging_volume_rect.is_none() {
                             rt.state.audio = hyperui_win32::audio::get_audio_state();
                         }
+                        rt.state.radios = hyperui_win32::system::poll_radio_status();
                         rt.state.update_media(hyperui_win32::media::poll_media_info());
                         repaint = true;
                     } else if wparam.0 == TIMER_TASKBAR_ID

@@ -11,6 +11,7 @@ use hyperui_win32::apps::AppEntry;
 use hyperui_win32::audio::AudioState;
 use hyperui_win32::media::{MediaCommand, MediaInfo};
 use hyperui_win32::native::IconBitmap;
+use hyperui_win32::system::RadioStatus;
 use hyperui_win32::telemetry::TelemetrySnapshot;
 use hyperui_win32::windows::AppWindow;
 
@@ -67,14 +68,16 @@ pub enum SettingsTab {
     General,
     Appearance,
     Islands,
+    System,
     Shortcuts,
 }
 
 impl SettingsTab {
-    pub const ALL: [Self; 4] = [
+    pub const ALL: [Self; 5] = [
         Self::General,
         Self::Appearance,
         Self::Islands,
+        Self::System,
         Self::Shortcuts,
     ];
 
@@ -83,7 +86,8 @@ impl SettingsTab {
             Self::General => 0,
             Self::Appearance => 1,
             Self::Islands => 2,
-            Self::Shortcuts => 3,
+            Self::System => 3,
+            Self::Shortcuts => 4,
         }
     }
 
@@ -92,6 +96,7 @@ impl SettingsTab {
             Self::General => "General",
             Self::Appearance => "Appearance",
             Self::Islands => "Islands",
+            Self::System => "System",
             Self::Shortcuts => "Shortcuts",
         }
     }
@@ -115,8 +120,11 @@ pub enum UiAction {
     FocusTodoInput,
     AddTodo,
     DeleteTodo(usize),
-    SetVolume(u8),
     ToggleMute,
+    ToggleWifi,
+    ToggleBluetooth,
+    OpenSystemUri(&'static str),
+    SleepWorkstation,
     CycleTheme,
     ToggleSurfaceStyle,
     CycleAccentPreset,
@@ -178,6 +186,8 @@ pub struct AppState {
     pub volume_scroll_rects: Vec<Rect>,
     pub dock_window_rects: Vec<(Rect, isize)>,
     pub dragging_volume_rect: Option<Rect>,
+    pub brightness_slider_rect: Option<Rect>,
+    pub dragging_brightness_rect: Option<Rect>,
     pub media_seek_rect: Option<Rect>,
     /// Logical rect of the currently rendered overlay panel (used to sync the DWM blur backdrop).
     pub active_overlay_rect: Option<Rect>,
@@ -189,6 +199,8 @@ pub struct AppState {
     pub telemetry: TelemetrySnapshot,
     pub cpu_history: Vec<f32>,
     pub audio: AudioState,
+    pub radios: RadioStatus,
+    pub brightness_percent: Option<u8>,
     pub media: MediaInfo,
     pub media_pos_ms: f64,
     pub media_art: Option<(u64, IconBitmap)>,
@@ -260,6 +272,8 @@ impl AppState {
             volume_scroll_rects: Vec::new(),
             dock_window_rects: Vec::new(),
             dragging_volume_rect: None,
+            brightness_slider_rect: None,
+            dragging_brightness_rect: None,
             media_seek_rect: None,
             active_overlay_rect: None,
             windows: Vec::new(),
@@ -272,6 +286,8 @@ impl AppState {
                 32.0, 27.0, 24.0, 26.0, 25.0,
             ],
             audio: AudioState::default(),
+            radios: RadioStatus::default(),
+            brightness_percent: None,
             media: MediaInfo::default(),
             media_pos_ms: 0.0,
             media_art: None,
@@ -462,6 +478,16 @@ impl AppState {
     pub fn adjust_volume_delta(&mut self, delta: i16) -> bool {
         let next = (self.audio.volume_percent as i16 + delta).clamp(0, 100) as u8;
         self.set_volume_live(next)
+    }
+
+    pub fn set_brightness_live(&mut self, pct: u8) -> bool {
+        let clamped = pct.clamp(5, 100);
+        if self.brightness_percent == Some(clamped) {
+            return false;
+        }
+        self.brightness_percent = Some(clamped);
+        hyperui_win32::system::set_brightness_percent_async(clamped);
+        true
     }
 
     pub fn dock_hover_level(&self, hwnd: isize) -> f32 {
@@ -676,13 +702,41 @@ impl AppState {
                     self.config.save();
                 }
             }
-            UiAction::SetVolume(pct) => {
-                hyperui_win32::audio::set_volume_percent(pct);
-                self.audio.volume_percent = pct;
-            }
             UiAction::ToggleMute => {
                 hyperui_win32::audio::toggle_mute();
                 self.audio = hyperui_win32::audio::get_audio_state();
+            }
+            UiAction::ToggleWifi => {
+                if self.radios.wifi_available {
+                    let target = !self.radios.wifi_on;
+                    if hyperui_win32::system::set_wifi_enabled(target) {
+                        self.radios.wifi_on = target;
+                    } else {
+                        hyperui_win32::system::open_uri("ms-settings:network-wifi");
+                    }
+                } else {
+                    hyperui_win32::system::open_uri("ms-settings:network-wifi");
+                }
+            }
+            UiAction::ToggleBluetooth => {
+                if self.radios.bluetooth_available {
+                    let target = !self.radios.bluetooth_on;
+                    if hyperui_win32::system::set_bluetooth_enabled(target) {
+                        self.radios.bluetooth_on = target;
+                    } else {
+                        hyperui_win32::system::open_uri("ms-settings:bluetooth");
+                    }
+                } else {
+                    hyperui_win32::system::open_uri("ms-settings:bluetooth");
+                }
+            }
+            UiAction::OpenSystemUri(uri) => {
+                hyperui_win32::system::open_uri(uri);
+                self.set_overlay(ActiveOverlay::None);
+            }
+            UiAction::SleepWorkstation => {
+                self.set_overlay(ActiveOverlay::None);
+                hyperui_win32::system::sleep_workstation();
             }
             UiAction::CycleTheme => {
                 self.config.theme = match self.config.theme {

@@ -1,5 +1,13 @@
 # Changelog
 
+## 0.1.5 — Wi-Fi/Bluetooth Control Center, Brightness, Pill Toggles & Vivid Accents
+
+- **Native Wi-Fi & Bluetooth toggles**: Control Windows Wi-Fi and Bluetooth radios directly via WinRT (`Windows.Devices.Radios`) from Quick Settings and the new **Settings → System** tab, with live bar status (dimmed + red slash when Wi-Fi is off).
+- **Redesigned Quick Settings Control Center**: New 3×2 Quick Action Tiles grid (**Wi-Fi**, **Bluetooth**, **Airplane**, **Night Light**, **Theme**, **Focus**), unified **Volume + Screen Brightness** sliders card, live battery pill, and **Sleep / Lock / Win Settings / Quit** power row.
+- **Upgraded Settings UI**: Modern pill toggle switches for boolean options, accented badge chips for cycle settings, and a new **System** tab with one-click deep links to Windows Network, Bluetooth, Display/Night Light, and Sound settings.
+- **Vivid accent color extraction**: Added HSV saturation/brightness floor (`ensure_vivid_accent`) so dark or grey wallpapers never produce muddy low-contrast accents.
+- **Media tab polish**: Fixed empty-artist subtitle fallback when playing browser media.
+
 ## 0.1.4 — AppBar Space, Album Art, Real Media Seek & DWM Blur
 
 - **Windows AppBar space reservation**: Registers a native `SHAppBarMessage` AppBar so maximized windows (Spotify, browsers, editors) stop cleanly above HyperUI instead of being covered by the bar.

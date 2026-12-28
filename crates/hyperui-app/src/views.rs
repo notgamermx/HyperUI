@@ -24,8 +24,8 @@ pub fn active_overlay_height(overlay: ActiveOverlay) -> f32 {
         ActiveOverlay::Start => 360.0,
         ActiveOverlay::Switcher => 260.0,
         ActiveOverlay::Clipboard => 320.0,
-        ActiveOverlay::QuickSettings => 270.0,
-        ActiveOverlay::Settings => 456.0,
+        ActiveOverlay::QuickSettings => 376.0,
+        ActiveOverlay::Settings => 468.0,
     }
 }
 
@@ -37,6 +37,7 @@ pub fn render_ui(canvas: &mut Canvas<'_>, state: &mut AppState, width: f32, heig
     state.volume_slider_rects.clear();
     state.volume_scroll_rects.clear();
     state.dock_window_rects.clear();
+    state.brightness_slider_rect = None;
     state.media_seek_rect = None;
     state.active_overlay_rect = None;
 
@@ -232,11 +233,25 @@ fn render_bar(canvas: &mut Canvas<'_>, state: &mut AppState, width: f32, y: f32)
         canvas.liquid_pill(status_rect, r_pill, bg, p.accent, p.is_dark);
 
         let mut sx = status_rect.x + 16.0;
-        // Wi-Fi icon
+        // Wi-Fi icon (dimmed + slash if Wi-Fi radio is off)
+        let wifi_r = Rect::new(sx, y + (h - 15.0) * 0.5, 16.0, 15.0);
+        let wifi_off = state.radios.wifi_available && !state.radios.wifi_on;
         canvas.draw_wifi_icon(
-            Rect::new(sx, y + (h - 15.0) * 0.5, 16.0, 15.0),
-            p.text_secondary,
+            wifi_r,
+            if wifi_off {
+                p.text_muted
+            } else {
+                p.text_secondary
+            },
         );
+        if wifi_off {
+            canvas.draw_line(
+                Point::new(wifi_r.x + 2.0, wifi_r.bottom() - 2.0),
+                Point::new(wifi_r.right() - 2.0, wifi_r.y + 2.0),
+                1.4,
+                p.danger,
+            );
+        }
         sx += 22.0;
 
         // Speaker icon
@@ -1135,10 +1150,16 @@ fn render_dash_media(canvas: &mut Canvas<'_>, state: &mut AppState, area: Rect) 
     } else {
         &state.media.title
     };
-    let artist = if state.media.artist.is_empty() {
-        "Start music in Spotify, YouTube, or any app"
-    } else {
+    let artist = if !state.media.artist.is_empty() {
         &state.media.artist
+    } else if state.media.has_session && !state.media.title.is_empty() {
+        if state.media.is_playing {
+            "Now Playing • Active Media Session"
+        } else {
+            "Paused • Active Media Session"
+        }
+    } else {
+        "Start music in Spotify, YouTube, or any app"
     };
     canvas.draw_text(
         &truncate(track, 28),
@@ -2030,6 +2051,97 @@ fn render_clipboard_panel(
     }
 }
 
+#[derive(Clone, Copy)]
+enum QuickTileIcon {
+    Wifi,
+    Bluetooth,
+    Airplane,
+    NightLight,
+    Theme,
+    Focus,
+}
+
+#[allow(clippy::too_many_arguments)]
+fn draw_quick_tile(
+    canvas: &mut Canvas<'_>,
+    state: &mut AppState,
+    rect: Rect,
+    icon: QuickTileIcon,
+    title: &str,
+    subtitle: &str,
+    active: bool,
+    action: UiAction,
+) {
+    let p = state.palette;
+    let hov = push_hit(state, rect, action);
+    let bg = if active {
+        if hov {
+            p.accent.mix(Rgba::WHITE, 0.12)
+        } else {
+            p.accent
+        }
+    } else if hov {
+        p.surface_hover
+    } else {
+        p.surface_bg
+    };
+    canvas.fill_rounded_rect(rect, 13.0, bg);
+    canvas.stroke_rounded_rect(
+        rect,
+        13.0,
+        1.0,
+        if active {
+            p.accent.mix(Rgba::WHITE, 0.25)
+        } else {
+            p.border
+        },
+    );
+
+    let fg_primary = if active {
+        Rgba::from_hex(0x0B1014)
+    } else {
+        p.text_primary
+    };
+    let fg_sub = if active {
+        Rgba::from_hex(0x0B1014).with_alpha(0.75)
+    } else {
+        p.text_muted
+    };
+
+    let icon_r = Rect::new(rect.x + 11.0, rect.y + 9.0, 16.0, 16.0);
+    match icon {
+        QuickTileIcon::Wifi => canvas.draw_wifi_icon(icon_r, fg_primary),
+        QuickTileIcon::Bluetooth => canvas.draw_bluetooth_icon(icon_r, fg_primary),
+        QuickTileIcon::Airplane => canvas.draw_airplane_icon(icon_r, fg_primary),
+        QuickTileIcon::NightLight => canvas.draw_brightness_icon(icon_r, fg_primary),
+        QuickTileIcon::Theme => canvas.draw_sun_icon(icon_r, fg_primary),
+        QuickTileIcon::Focus => canvas.draw_ring_gauge(
+            icon_r.center(),
+            6.2,
+            if active { 0.78 } else { 0.45 },
+            fg_primary.with_alpha(0.28),
+            fg_primary,
+        ),
+    }
+
+    canvas.draw_text(
+        title,
+        Rect::new(rect.x + 10.0, rect.y + 27.0, rect.w - 20.0, 15.0),
+        11.5,
+        FontWeight::SemiBold,
+        TextAlign::Left,
+        fg_primary,
+    );
+    canvas.draw_text(
+        subtitle,
+        Rect::new(rect.x + 10.0, rect.y + 41.0, rect.w - 20.0, 13.0),
+        9.5,
+        FontWeight::Medium,
+        TextAlign::Left,
+        fg_sub,
+    );
+}
+
 fn render_quick_settings(
     canvas: &mut Canvas<'_>,
     state: &mut AppState,
@@ -2038,7 +2150,7 @@ fn render_quick_settings(
     h: f32,
 ) {
     let p = state.palette;
-    let w = 340.0f32.min(width - 24.0);
+    let w = 368.0f32.min(width - 24.0);
     let panel = Rect::new(width - BAR_MARGIN - w, y, w, h);
     state.active_overlay_rect = Some(panel);
     state.volume_scroll_rects.push(panel);
@@ -2050,127 +2162,271 @@ fn render_quick_settings(
         p.border_highlight,
     );
 
+    // Header + Battery pill
     canvas.draw_text(
         "Quick Settings",
-        Rect::new(panel.x + 18.0, panel.y + 14.0, 200.0, 22.0),
-        14.0,
+        Rect::new(panel.x + 18.0, panel.y + 13.0, 160.0, 22.0),
+        14.5,
         FontWeight::SemiBold,
         TextAlign::Left,
         p.text_primary,
     );
-
-    // Draggable Volume section
-    let vol_pct = state.audio.volume_percent;
+    let bat_txt = match state.telemetry.battery_percent {
+        Some(pct) if state.telemetry.on_ac_power => format!("{}% • Charging", pct),
+        Some(pct) => format!("Battery {}%", pct),
+        None => "AC Power".to_string(),
+    };
+    let bat_pill = Rect::new(panel.right() - 126.0, panel.y + 13.0, 108.0, 22.0);
+    canvas.fill_rounded_rect(bat_pill, 11.0, p.surface_bg);
     canvas.draw_text(
-        &format!("Volume  {}%", vol_pct),
-        Rect::new(panel.x + 18.0, panel.y + 46.0, 140.0, 18.0),
-        12.0,
+        &bat_txt,
+        bat_pill,
+        10.5,
         FontWeight::Medium,
-        TextAlign::Left,
+        TextAlign::Center,
         p.text_secondary,
     );
-    let qs_track = Rect::new(panel.x + 18.0, panel.y + 70.0, w - 36.0, 8.0);
-    let qs_hit = Rect::new(qs_track.x, qs_track.y - 8.0, qs_track.w, qs_track.h + 16.0);
-    state.volume_slider_rects.push(qs_hit);
-    let qs_frac = if state.audio.muted {
+
+    // 3x2 Quick Action Tiles Grid (Wi-Fi, Bluetooth, Airplane / Night Light, Theme, Focus)
+    let grid_x = panel.x + 16.0;
+    let grid_y = panel.y + 44.0;
+    let gap = 8.0;
+    let tile_w = (w - 32.0 - gap * 2.0) / 3.0;
+    let tile_h = 58.0;
+
+    let wifi_on = state.radios.wifi_on;
+    let wifi_sub = if !state.radios.wifi_available {
+        "Settings"
+    } else if wifi_on {
+        "On"
+    } else {
+        "Off"
+    };
+    draw_quick_tile(
+        canvas,
+        state,
+        Rect::new(grid_x, grid_y, tile_w, tile_h),
+        QuickTileIcon::Wifi,
+        "Wi-Fi",
+        wifi_sub,
+        wifi_on,
+        UiAction::ToggleWifi,
+    );
+
+    let bt_on = state.radios.bluetooth_on;
+    let bt_sub = if !state.radios.bluetooth_available {
+        "Settings"
+    } else if bt_on {
+        "On"
+    } else {
+        "Off"
+    };
+    draw_quick_tile(
+        canvas,
+        state,
+        Rect::new(grid_x + tile_w + gap, grid_y, tile_w, tile_h),
+        QuickTileIcon::Bluetooth,
+        "Bluetooth",
+        bt_sub,
+        bt_on,
+        UiAction::ToggleBluetooth,
+    );
+
+    draw_quick_tile(
+        canvas,
+        state,
+        Rect::new(grid_x + (tile_w + gap) * 2.0, grid_y, tile_w, tile_h),
+        QuickTileIcon::Airplane,
+        "Airplane",
+        "Network",
+        false,
+        UiAction::OpenSystemUri("ms-settings:network-airplanemode"),
+    );
+
+    let row2_y = grid_y + tile_h + gap;
+    draw_quick_tile(
+        canvas,
+        state,
+        Rect::new(grid_x, row2_y, tile_w, tile_h),
+        QuickTileIcon::NightLight,
+        "Night Light",
+        "Display",
+        false,
+        UiAction::OpenSystemUri("ms-settings:nightlight"),
+    );
+
+    let theme_sub = match state.config.theme {
+        ThemeMode::Auto => "Auto",
+        ThemeMode::Dark => "Dark",
+        ThemeMode::Light => "Light",
+    };
+    draw_quick_tile(
+        canvas,
+        state,
+        Rect::new(grid_x + tile_w + gap, row2_y, tile_w, tile_h),
+        QuickTileIcon::Theme,
+        "Theme",
+        theme_sub,
+        state.palette.is_dark,
+        UiAction::CycleTheme,
+    );
+
+    let focus_sub = if state.focus_running {
+        "Running"
+    } else {
+        "Start"
+    };
+    draw_quick_tile(
+        canvas,
+        state,
+        Rect::new(grid_x + (tile_w + gap) * 2.0, row2_y, tile_w, tile_h),
+        QuickTileIcon::Focus,
+        "Focus",
+        focus_sub,
+        state.focus_running,
+        UiAction::ToggleFocusTimer,
+    );
+
+    // Sliders Card (Volume + Brightness)
+    let card_y = row2_y + tile_h + 10.0;
+    let card_r = Rect::new(grid_x, card_y, w - 32.0, 94.0);
+    canvas.fill_rounded_rect(card_r, 14.0, p.surface_bg);
+    canvas.stroke_rounded_rect(card_r, 14.0, 1.0, p.border);
+
+    // Volume Row
+    let vol_y = card_r.y + 12.0;
+    let mute_r = Rect::new(card_r.x + 10.0, vol_y, 28.0, 28.0);
+    let mute_hov = push_hit(state, mute_r, UiAction::ToggleMute);
+    if mute_hov {
+        canvas.fill_rounded_rect(mute_r, 8.0, p.surface_hover);
+    }
+    canvas.draw_speaker_icon(
+        Rect::new(mute_r.x + 6.0, mute_r.y + 6.5, 16.0, 15.0),
+        state.audio.muted,
+        if state.audio.muted { p.text_muted } else { p.text_primary },
+    );
+
+    let slider_x = card_r.x + 44.0;
+    let slider_w = (card_r.w - 98.0).max(80.0);
+    let vol_track = Rect::new(slider_x, vol_y + 11.0, slider_w, 6.0);
+    let vol_hit = Rect::new(vol_track.x, vol_track.y - 8.0, vol_track.w, vol_track.h + 16.0);
+    state.volume_slider_rects.push(vol_hit);
+    let vol_frac = if state.audio.muted {
         0.0
     } else {
-        vol_pct as f32 / 100.0
+        state.audio.volume_percent as f32 / 100.0
     };
-    canvas.progress_bar(qs_track, qs_frac, p.surface_bg, p.accent);
-    let qs_active = state.dragging_volume_rect.is_some() || qs_hit.contains(state.cursor);
-    let qs_thumb_c = Point::new(qs_track.x + qs_track.w * qs_frac.clamp(0.0, 1.0), qs_track.center().y);
-    let qs_thumb_r = if qs_active { 7.0 } else { 5.5 };
-    canvas.fill_circle(qs_thumb_c, qs_thumb_r + 1.5, p.accent.with_alpha(0.30));
-    canvas.fill_circle(qs_thumb_c, qs_thumb_r, p.text_primary);
-    canvas.fill_circle(qs_thumb_c, (qs_thumb_r - 2.2).max(1.5), p.accent);
+    canvas.progress_bar(vol_track, vol_frac, Rgba::WHITE.with_alpha(0.14), p.accent);
+    let vol_active = state.dragging_volume_rect.is_some() || vol_hit.contains(state.cursor);
+    let vol_thumb = Point::new(vol_track.x + vol_track.w * vol_frac.clamp(0.0, 1.0), vol_track.center().y);
+    let vol_r = if vol_active { 6.5 } else { 5.2 };
+    canvas.fill_circle(vol_thumb, vol_r + 1.5, p.accent.with_alpha(0.32));
+    canvas.fill_circle(vol_thumb, vol_r, p.text_primary);
+    canvas.fill_circle(vol_thumb, (vol_r - 2.2).max(1.5), p.accent);
 
-    let bw = (w - 52.0) / 3.0;
-    let by = panel.y + 88.0;
-    draw_button(
-        canvas,
-        state,
-        Rect::new(panel.x + 18.0, by, bw, 30.0),
-        "-10%",
-        UiAction::SetVolume(vol_pct.saturating_sub(10)),
-        false,
-    );
-    draw_button(
-        canvas,
-        state,
-        Rect::new(panel.x + 26.0 + bw, by, bw, 30.0),
-        if state.audio.muted { "Unmute" } else { "Mute" },
-        UiAction::ToggleMute,
-        state.audio.muted,
-    );
-    draw_button(
-        canvas,
-        state,
-        Rect::new(panel.x + 34.0 + bw * 2.0, by, bw, 30.0),
-        "+10%",
-        UiAction::SetVolume((vol_pct + 10).min(100)),
-        false,
+    let vol_lbl = if state.audio.muted {
+        "Mute".to_string()
+    } else {
+        format!("{}%", state.audio.volume_percent)
+    };
+    canvas.draw_mono_text(
+        &vol_lbl,
+        Rect::new(card_r.right() - 48.0, vol_y, 38.0, 28.0),
+        11.0,
+        FontWeight::SemiBold,
+        TextAlign::Right,
+        p.text_secondary,
     );
 
-    // Quick toggles
-    let tw = (w - 44.0) * 0.5;
-    let ty = by + 44.0;
-    let theme_lbl = match state.config.theme {
-        ThemeMode::Auto => "Theme: Auto",
-        ThemeMode::Dark => "Theme: Dark",
-        ThemeMode::Light => "Theme: Light",
-    };
+    // Brightness Row
+    let bri_y = card_r.y + 54.0;
+    let bri_icon_r = Rect::new(card_r.x + 10.0, bri_y, 28.0, 28.0);
+    if push_hit(state, bri_icon_r, UiAction::OpenSystemUri("ms-settings:display")) {
+        canvas.fill_rounded_rect(bri_icon_r, 8.0, p.surface_hover);
+    }
+    canvas.draw_brightness_icon(
+        Rect::new(bri_icon_r.x + 6.0, bri_icon_r.y + 6.0, 16.0, 16.0),
+        p.text_primary,
+    );
+
+    let bri_pct = state.brightness_percent.unwrap_or(80);
+    let bri_track = Rect::new(slider_x, bri_y + 11.0, slider_w, 6.0);
+    let bri_hit = Rect::new(bri_track.x, bri_track.y - 8.0, bri_track.w, bri_track.h + 16.0);
+    state.brightness_slider_rect = Some(bri_hit);
+    let bri_frac = (bri_pct as f32 / 100.0).clamp(0.0, 1.0);
+    canvas.progress_bar(bri_track, bri_frac, Rgba::WHITE.with_alpha(0.14), p.accent);
+    let bri_active = state.dragging_brightness_rect.is_some() || bri_hit.contains(state.cursor);
+    let bri_thumb = Point::new(bri_track.x + bri_track.w * bri_frac, bri_track.center().y);
+    let bri_r = if bri_active { 6.5 } else { 5.2 };
+    canvas.fill_circle(bri_thumb, bri_r + 1.5, p.accent.with_alpha(0.32));
+    canvas.fill_circle(bri_thumb, bri_r, p.text_primary);
+    canvas.fill_circle(bri_thumb, (bri_r - 2.2).max(1.5), p.accent);
+
+    canvas.draw_mono_text(
+        &format!("{}%", bri_pct),
+        Rect::new(card_r.right() - 48.0, bri_y, 38.0, 28.0),
+        11.0,
+        FontWeight::SemiBold,
+        TextAlign::Right,
+        p.text_secondary,
+    );
+
+    // Style & HyperUI Settings quick row
+    let mid_y = card_r.bottom() + 10.0;
+    let half_w = (w - 32.0 - gap) * 0.5;
     let surf_lbl = match state.config.surface {
-        SurfaceStyle::Glass => "Style: Glass",
-        SurfaceStyle::Tonal => "Style: Tonal",
+        SurfaceStyle::Glass => "Style: Acrylic",
+        SurfaceStyle::Tonal => "Style: Mica",
     };
     draw_button(
         canvas,
         state,
-        Rect::new(panel.x + 18.0, ty, tw, 34.0),
-        theme_lbl,
-        UiAction::CycleTheme,
-        false,
-    );
-    draw_button(
-        canvas,
-        state,
-        Rect::new(panel.x + 26.0 + tw, ty, tw, 34.0),
+        Rect::new(grid_x, mid_y, half_w, 30.0),
         surf_lbl,
         UiAction::ToggleSurfaceStyle,
         false,
     );
-
-    // Battery & Power row
-    let py = ty + 46.0;
-    let power_txt = match state.telemetry.battery_percent {
-        Some(pct) if state.telemetry.on_ac_power => format!("Battery {}% (Charging)", pct),
-        Some(pct) => format!("Battery {}%", pct),
-        None => "AC Power".to_string(),
-    };
-    canvas.draw_text(
-        &power_txt,
-        Rect::new(panel.x + 18.0, py, w - 36.0, 20.0),
-        11.5,
-        FontWeight::Regular,
-        TextAlign::Left,
-        p.text_muted,
-    );
-
-    let fy = panel.bottom() - 46.0;
     draw_button(
         canvas,
         state,
-        Rect::new(panel.x + 18.0, fy, tw, 30.0),
-        "Lock PC",
+        Rect::new(grid_x + half_w + gap, mid_y, half_w, 30.0),
+        "HyperUI Settings",
+        UiAction::ToggleOverlay(ActiveOverlay::Settings),
+        false,
+    );
+
+    // Footer Power & System Actions (Sleep | Lock | Win Settings | Quit)
+    let fy = panel.bottom() - 42.0;
+    let fbw = (w - 32.0 - gap * 3.0) / 4.0;
+    draw_button(
+        canvas,
+        state,
+        Rect::new(grid_x, fy, fbw, 28.0),
+        "Sleep",
+        UiAction::SleepWorkstation,
+        false,
+    );
+    draw_button(
+        canvas,
+        state,
+        Rect::new(grid_x + (fbw + gap), fy, fbw, 28.0),
+        "Lock",
         UiAction::LockWorkstation,
         false,
     );
     draw_button(
         canvas,
         state,
-        Rect::new(panel.x + 26.0 + tw, fy, tw, 30.0),
-        "Quit HyperUI",
+        Rect::new(grid_x + (fbw + gap) * 2.0, fy, fbw, 28.0),
+        "Settings",
+        UiAction::OpenSystemUri("ms-settings:"),
+        false,
+    );
+    draw_button(
+        canvas,
+        state,
+        Rect::new(grid_x + (fbw + gap) * 3.0, fy, fbw, 28.0),
+        "Quit",
         UiAction::QuitApp,
         false,
     );
@@ -2184,7 +2440,7 @@ fn render_settings_panel(
     h: f32,
 ) {
     let p = state.palette;
-    let w = 480.0f32.min(width - 24.0);
+    let w = 512.0f32.min(width - 24.0);
     let panel = Rect::new(width - BAR_MARGIN - w, y, w, h);
     state.active_overlay_rect = Some(panel);
     canvas.glass_island(
@@ -2213,7 +2469,7 @@ fn render_settings_panel(
         p.text_muted,
     );
 
-    // Segmented Tab Bar with spring-sliding active pill
+    // Segmented 5-Tab Bar with spring-sliding active pill
     let tab_bar = Rect::new(panel.x + 16.0, panel.y + 42.0, w - 32.0, 32.0);
     canvas.fill_rounded_rect(tab_bar, 10.0, p.surface_bg);
     let tab_w = (tab_bar.w - 8.0) / (SettingsTab::ALL.len() as f32);
@@ -2229,7 +2485,7 @@ fn render_settings_panel(
         tab_bar.h - 6.0,
     );
     canvas.fill_rounded_rect(active_pill, 8.0, p.surface_active);
-    canvas.stroke_rounded_rect(active_pill, 8.0, 1.0, p.accent.with_alpha(0.6));
+    canvas.stroke_rounded_rect(active_pill, 8.0, 1.0, p.accent.with_alpha(0.65));
 
     for (idx, tab) in SettingsTab::ALL.iter().copied().enumerate() {
         let tr = Rect::new(
@@ -2246,7 +2502,7 @@ fn render_settings_panel(
         canvas.draw_text(
             tab.label(),
             tr,
-            12.0,
+            11.5,
             if active {
                 FontWeight::SemiBold
             } else {
@@ -2271,7 +2527,7 @@ fn render_settings_panel(
             draw_setting_row(
                 canvas,
                 state,
-                Rect::new(content_x, cy, content_w, 34.0),
+                Rect::new(content_x, cy, content_w, 36.0),
                 "Bar Position",
                 match state.config.bar_edge {
                     BarEdge::Bottom => "Bottom",
@@ -2279,20 +2535,20 @@ fn render_settings_panel(
                 },
                 UiAction::ToggleBarEdge,
             );
-            cy += 40.0;
-            draw_setting_row(
+            cy += 42.0;
+            draw_toggle_row(
                 canvas,
                 state,
-                Rect::new(content_x, cy, content_w, 34.0),
+                Rect::new(content_x, cy, content_w, 36.0),
                 "Auto-hide Bar",
-                if state.config.auto_hide { "On" } else { "Off" },
+                state.config.auto_hide,
                 UiAction::ToggleAutoHide,
             );
-            cy += 40.0;
+            cy += 42.0;
             draw_setting_row(
                 canvas,
                 state,
-                Rect::new(content_x, cy, content_w, 34.0),
+                Rect::new(content_x, cy, content_w, 36.0),
                 "Clock Format",
                 if state.config.clock_24h {
                     "24-Hour"
@@ -2301,41 +2557,33 @@ fn render_settings_panel(
                 },
                 UiAction::ToggleClock24h,
             );
-            cy += 40.0;
-            draw_setting_row(
+            cy += 42.0;
+            draw_toggle_row(
                 canvas,
                 state,
-                Rect::new(content_x, cy, content_w, 34.0),
+                Rect::new(content_x, cy, content_w, 36.0),
                 "Show Seconds in Clock",
-                if state.config.show_seconds {
-                    "On"
-                } else {
-                    "Off"
-                },
+                state.config.show_seconds,
                 UiAction::ToggleShowSeconds,
             );
-            cy += 40.0;
+            cy += 42.0;
             let focus_val = format!("{} min", state.config.focus_minutes);
             draw_stepper_row(
                 canvas,
                 state,
-                Rect::new(content_x, cy, content_w, 34.0),
+                Rect::new(content_x, cy, content_w, 36.0),
                 "Focus Timer Default",
                 &focus_val,
                 UiAction::AdjustFocusMinutes(-5),
                 UiAction::AdjustFocusMinutes(5),
             );
-            cy += 40.0;
-            draw_setting_row(
+            cy += 42.0;
+            draw_toggle_row(
                 canvas,
                 state,
-                Rect::new(content_x, cy, content_w, 34.0),
+                Rect::new(content_x, cy, content_w, 36.0),
                 "Start with Windows",
-                if state.config.launch_on_startup {
-                    "Enabled"
-                } else {
-                    "Off"
-                },
+                state.config.launch_on_startup,
                 UiAction::ToggleLaunchOnStartup,
             );
         }
@@ -2348,12 +2596,12 @@ fn render_settings_panel(
             draw_setting_row(
                 canvas,
                 state,
-                Rect::new(content_x, cy, content_w, 34.0),
+                Rect::new(content_x, cy, content_w, 36.0),
                 "Theme Mode",
                 theme_lbl,
                 UiAction::CycleTheme,
             );
-            cy += 40.0;
+            cy += 42.0;
             let surf_lbl = match state.config.surface {
                 SurfaceStyle::Glass => "Acrylic Glass",
                 SurfaceStyle::Tonal => "Mica Tonal",
@@ -2361,13 +2609,13 @@ fn render_settings_panel(
             draw_setting_row(
                 canvas,
                 state,
-                Rect::new(content_x, cy, content_w, 34.0),
+                Rect::new(content_x, cy, content_w, 36.0),
                 "Surface Material",
                 surf_lbl,
                 UiAction::ToggleSurfaceStyle,
             );
-            cy += 40.0;
-            let acc_row = Rect::new(content_x, cy, content_w, 34.0);
+            cy += 42.0;
+            let acc_row = Rect::new(content_x, cy, content_w, 36.0);
             let acc_hov = push_hit(state, acc_row, UiAction::CycleAccentPreset);
             canvas.fill_rounded_rect(
                 acc_row,
@@ -2387,63 +2635,52 @@ fn render_settings_panel(
                 p.text_primary,
             );
             canvas.fill_circle(
-                Point::new(acc_row.right() - 104.0, acc_row.center().y),
+                Point::new(acc_row.right() - 108.0, acc_row.center().y),
                 6.0,
-                state
-                    .config
-                    .accent_preset
-                    .resolve_color(state.wallpaper_accent),
+                p.accent,
             );
             canvas.draw_text(
                 state.config.accent_preset.label(),
-                Rect::new(acc_row.right() - 92.0, acc_row.y, 80.0, acc_row.h),
+                Rect::new(acc_row.right() - 96.0, acc_row.y, 84.0, acc_row.h),
                 12.0,
                 FontWeight::SemiBold,
                 TextAlign::Right,
                 p.accent,
             );
-            cy += 40.0;
+            cy += 42.0;
             let op_val = format!("{}%", state.config.glass_opacity);
             draw_stepper_row(
                 canvas,
                 state,
-                Rect::new(content_x, cy, content_w, 34.0),
+                Rect::new(content_x, cy, content_w, 36.0),
                 "Glass Opacity",
                 &op_val,
                 UiAction::AdjustGlassOpacity(-10),
                 UiAction::AdjustGlassOpacity(10),
             );
-            cy += 42.0;
+            cy += 44.0;
             canvas.progress_bar(
-                Rect::new(content_x + 4.0, cy, content_w - 8.0, 8.0),
+                Rect::new(content_x + 4.0, cy, content_w - 8.0, 7.0),
                 (state.config.glass_opacity.saturating_sub(50) as f32) / 50.0,
                 p.surface_bg,
                 p.accent,
             );
-            cy += 22.0;
-            draw_setting_row(
+            cy += 20.0;
+            draw_toggle_row(
                 canvas,
                 state,
-                Rect::new(content_x, cy, content_w, 34.0),
+                Rect::new(content_x, cy, content_w, 36.0),
                 "Overlay Spring Motion",
-                if state.config.overlay_animations {
-                    "On"
-                } else {
-                    "Off"
-                },
+                state.config.overlay_animations,
                 UiAction::ToggleOverlayAnimations,
             );
-            cy += 40.0;
-            draw_setting_row(
+            cy += 42.0;
+            draw_toggle_row(
                 canvas,
                 state,
-                Rect::new(content_x, cy, content_w, 34.0),
+                Rect::new(content_x, cy, content_w, 36.0),
                 "Dock Hover Lift & Tabs",
-                if state.config.dock_magnification {
-                    "On"
-                } else {
-                    "Off"
-                },
+                state.config.dock_magnification,
                 UiAction::ToggleDockMagnification,
             );
         }
@@ -2481,33 +2718,92 @@ fn render_settings_panel(
                 ),
             ];
             for (label, enabled, action) in items {
-                draw_setting_row(
+                draw_toggle_row(
                     canvas,
                     state,
-                    Rect::new(content_x, cy, content_w, 34.0),
+                    Rect::new(content_x, cy, content_w, 36.0),
                     label,
-                    if enabled { "On" } else { "Off" },
+                    enabled,
                     action,
                 );
-                cy += 40.0;
+                cy += 42.0;
             }
         }
-        SettingsTab::Shortcuts => {
-            let hk_status = if state.trial_mode {
-                "Paused (--try)"
-            } else if state.config.hotkeys_enabled {
-                "Enabled"
-            } else {
-                "Disabled"
-            };
+        SettingsTab::System => {
+            draw_toggle_row(
+                canvas,
+                state,
+                Rect::new(content_x, cy, content_w, 36.0),
+                "Wi-Fi Radio",
+                state.radios.wifi_on,
+                UiAction::ToggleWifi,
+            );
+            cy += 42.0;
+            draw_toggle_row(
+                canvas,
+                state,
+                Rect::new(content_x, cy, content_w, 36.0),
+                "Bluetooth Radio",
+                state.radios.bluetooth_on,
+                UiAction::ToggleBluetooth,
+            );
+            cy += 42.0;
             draw_setting_row(
                 canvas,
                 state,
-                Rect::new(content_x, cy, content_w, 34.0),
-                "Global Keyboard Shortcuts",
-                hk_status,
-                UiAction::ToggleHotkeys,
+                Rect::new(content_x, cy, content_w, 36.0),
+                "Wi-Fi & Network Settings",
+                "Open ↗",
+                UiAction::OpenSystemUri("ms-settings:network-wifi"),
             );
+            cy += 42.0;
+            draw_setting_row(
+                canvas,
+                state,
+                Rect::new(content_x, cy, content_w, 36.0),
+                "Bluetooth & Paired Devices",
+                "Open ↗",
+                UiAction::OpenSystemUri("ms-settings:bluetooth"),
+            );
+            cy += 42.0;
+            draw_setting_row(
+                canvas,
+                state,
+                Rect::new(content_x, cy, content_w, 36.0),
+                "Display, Brightness & Night Light",
+                "Open ↗",
+                UiAction::OpenSystemUri("ms-settings:display"),
+            );
+            cy += 42.0;
+            draw_setting_row(
+                canvas,
+                state,
+                Rect::new(content_x, cy, content_w, 36.0),
+                "Sound & Output Devices",
+                "Open ↗",
+                UiAction::OpenSystemUri("ms-settings:sound"),
+            );
+        }
+        SettingsTab::Shortcuts => {
+            if state.trial_mode {
+                draw_setting_row(
+                    canvas,
+                    state,
+                    Rect::new(content_x, cy, content_w, 36.0),
+                    "Global Keyboard Shortcuts",
+                    "Paused (--try)",
+                    UiAction::ToggleHotkeys,
+                );
+            } else {
+                draw_toggle_row(
+                    canvas,
+                    state,
+                    Rect::new(content_x, cy, content_w, 36.0),
+                    "Global Keyboard Shortcuts",
+                    state.config.hotkeys_enabled,
+                    UiAction::ToggleHotkeys,
+                );
+            }
             cy += 44.0;
 
             let shortcuts = [
@@ -2577,6 +2873,29 @@ fn render_settings_panel(
     );
 }
 
+fn draw_toggle_row(
+    canvas: &mut Canvas<'_>,
+    state: &mut AppState,
+    row: Rect,
+    label: &str,
+    enabled: bool,
+    action: UiAction,
+) {
+    let p = state.palette;
+    let hov = push_hit(state, row, action);
+    canvas.fill_rounded_rect(row, 10.0, if hov { p.surface_hover } else { p.surface_bg });
+    canvas.draw_text(
+        label,
+        Rect::new(row.x + 12.0, row.y, row.w - 76.0, row.h),
+        12.5,
+        FontWeight::Medium,
+        TextAlign::Left,
+        p.text_primary,
+    );
+    let sw = Rect::new(row.right() - 48.0, row.center().y - 10.0, 36.0, 20.0);
+    canvas.draw_toggle_switch(sw, enabled, Rgba::WHITE.with_alpha(0.10), p.accent);
+}
+
 fn draw_setting_row(
     canvas: &mut Canvas<'_>,
     state: &mut AppState,
@@ -2590,18 +2909,26 @@ fn draw_setting_row(
     canvas.fill_rounded_rect(row, 10.0, if hov { p.surface_hover } else { p.surface_bg });
     canvas.draw_text(
         label,
-        Rect::new(row.x + 12.0, row.y, row.w * 0.64, row.h),
+        Rect::new(row.x + 12.0, row.y, row.w * 0.62, row.h),
         12.5,
         FontWeight::Medium,
         TextAlign::Left,
         p.text_primary,
     );
+    let badge_w = ((value.chars().count() as f32) * 7.4 + 20.0).clamp(62.0, 126.0);
+    let badge_r = Rect::new(
+        row.right() - badge_w - 8.0,
+        row.center().y - 11.0,
+        badge_w,
+        22.0,
+    );
+    canvas.fill_rounded_rect(badge_r, 8.0, p.accent_soft);
     canvas.draw_text(
         value,
-        Rect::new(row.x + row.w * 0.64, row.y, row.w * 0.36 - 12.0, row.h),
-        12.0,
+        badge_r,
+        11.5,
         FontWeight::SemiBold,
-        TextAlign::Right,
+        TextAlign::Center,
         p.accent,
     );
 }
