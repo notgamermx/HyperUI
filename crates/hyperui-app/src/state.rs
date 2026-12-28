@@ -205,7 +205,6 @@ pub struct AppState {
     pub media_pos_ms: f64,
     pub media_art: Option<(u64, IconBitmap)>,
     pub media_art_key: String,
-    pub media_art_seq: u64,
 
     pub search_query: String,
     pub todo_input: String,
@@ -292,7 +291,6 @@ impl AppState {
             media_pos_ms: 0.0,
             media_art: None,
             media_art_key: String::new(),
-            media_art_seq: 1,
             search_query: String::new(),
             todo_input: String::new(),
             todo_input_active: false,
@@ -317,26 +315,25 @@ impl AppState {
         }
     }
 
-    pub fn update_media(&mut self, next: MediaInfo) {
+    pub fn apply_bg_media(
+        &mut self,
+        next: MediaInfo,
+        art: Option<(u64, IconBitmap)>,
+        art_key: &str,
+    ) {
         let track_changed = next.title != self.media.title || next.artist != self.media.artist;
         let drift = (next.position_ms as f64 - self.media_pos_ms).abs();
-        if track_changed || !next.is_playing || drift > 1200.0 || next.duration_ms != self.media.duration_ms {
+        if track_changed
+            || !next.is_playing
+            || drift > 1200.0
+            || next.duration_ms != self.media.duration_ms
+        {
             self.media_pos_ms = next.position_ms as f64;
         }
         self.media = next;
-
-        if self.media.has_session && !self.media.title.is_empty() {
-            let key = format!("{}|{}", self.media.title, self.media.artist);
-            if key != self.media_art_key {
-                self.media_art_key = key;
-                self.media_art_seq = self.media_art_seq.wrapping_add(1);
-                let cache_id = 0x4000_0000_0000_0000u64 ^ self.media_art_seq;
-                self.media_art = hyperui_win32::media::fetch_album_art(160)
-                    .map(|bmp| (cache_id, bmp));
-            }
-        } else {
-            self.media_art = None;
-            self.media_art_key.clear();
+        if art_key != self.media_art_key {
+            self.media_art_key = art_key.to_string();
+            self.media_art = art;
         }
     }
 
@@ -348,7 +345,10 @@ impl AppState {
             (frac.clamp(0.0, 1.0) as f64 * self.media.duration_ms as f64).round() as u64;
         self.media_pos_ms = target_ms as f64;
         self.media.position_ms = target_ms;
-        hyperui_win32::media::seek_media_ms(target_ms);
+        std::thread::spawn(move || {
+            hyperui_win32::system::init_mta_thread();
+            hyperui_win32::media::seek_media_ms(target_ms);
+        });
         true
     }
 
@@ -651,7 +651,10 @@ impl AppState {
                 }
             }
             UiAction::Media(cmd) => {
-                hyperui_win32::media::send_media_command(cmd);
+                std::thread::spawn(move || {
+                    hyperui_win32::system::init_mta_thread();
+                    hyperui_win32::media::send_media_command(cmd);
+                });
             }
             UiAction::ToggleFocusTimer => {
                 self.focus_alert_until = None;
@@ -709,11 +712,8 @@ impl AppState {
             UiAction::ToggleWifi => {
                 if self.radios.wifi_available {
                     let target = !self.radios.wifi_on;
-                    if hyperui_win32::system::set_wifi_enabled(target) {
-                        self.radios.wifi_on = target;
-                    } else {
-                        hyperui_win32::system::open_uri("ms-settings:network-wifi");
-                    }
+                    self.radios.wifi_on = target;
+                    hyperui_win32::system::set_wifi_enabled_async(target);
                 } else {
                     hyperui_win32::system::open_uri("ms-settings:network-wifi");
                 }
@@ -721,11 +721,8 @@ impl AppState {
             UiAction::ToggleBluetooth => {
                 if self.radios.bluetooth_available {
                     let target = !self.radios.bluetooth_on;
-                    if hyperui_win32::system::set_bluetooth_enabled(target) {
-                        self.radios.bluetooth_on = target;
-                    } else {
-                        hyperui_win32::system::open_uri("ms-settings:bluetooth");
-                    }
+                    self.radios.bluetooth_on = target;
+                    hyperui_win32::system::set_bluetooth_enabled_async(target);
                 } else {
                     hyperui_win32::system::open_uri("ms-settings:bluetooth");
                 }

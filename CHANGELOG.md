@@ -1,5 +1,10 @@
 # Changelog
 
+## 0.1.6 — Non-Blocking MTA Background Poller Hotfix
+
+- **Fixed "Not Responding" startup & runtime freeze**: Moved all WinRT (`Windows.Devices.Radios`, GSMTC media info & album art) and WMI brightness queries off the STA UI thread onto a dedicated COM Multithreaded Apartment (`COINIT_MULTITHREADED`) background worker thread, eliminating the WinRT STA `.get()` deadlock.
+- **Instant async media & radio actions**: Media play/pause/next/prev/seek and Wi-Fi/Bluetooth toggle calls now execute asynchronously on MTA worker threads so the UI message loop never stalls.
+
 ## 0.1.5 — Wi-Fi/Bluetooth Control Center, Brightness, Pill Toggles & Vivid Accents
 
 - **Native Wi-Fi & Bluetooth toggles**: Control Windows Wi-Fi and Bluetooth radios directly via WinRT (`Windows.Devices.Radios`) from Quick Settings and the new **Settings → System** tab, with live bar status (dimmed + red slash when Wi-Fi is off).

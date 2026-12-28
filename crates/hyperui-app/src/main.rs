@@ -9,12 +9,17 @@ mod state;
 mod views;
 
 use std::cell::RefCell;
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
 use hyperui_anim::FrameClock;
 use hyperui_render::{apply_glass_backdrop, BackdropKind, DwmThumbnail, SurfaceRenderer};
 use hyperui_theme::{Point, Rect, SurfaceStyle};
 use hyperui_win32::appbar::{AppBar, AppBarEdge};
+use hyperui_win32::media::MediaInfo;
+use hyperui_win32::native::IconBitmap;
+use hyperui_win32::system::RadioStatus;
 use hyperui_win32::taskbar::TaskbarGuard;
 use hyperui_win32::telemetry::TelemetrySampler;
 use hyperui_win32::tray::{
@@ -55,6 +60,15 @@ const HOTKEY_START: i32 = 101;
 const HOTKEY_CLIPBOARD: i32 = 102;
 const HOTKEY_SWITCHER: i32 = 103;
 
+#[derive(Default)]
+struct BgPolledState {
+    radios: RadioStatus,
+    brightness: Option<u8>,
+    media: MediaInfo,
+    media_art: Option<(u64, IconBitmap)>,
+    media_art_key: String,
+}
+
 struct ShellRuntime {
     hwnd: HWND,
     backdrop_hwnd: HWND,
@@ -62,6 +76,7 @@ struct ShellRuntime {
     backdrop_surface: SurfaceStyle,
     backdrop_visible: bool,
     appbar: Option<AppBar>,
+    bg_state: Arc<Mutex<BgPolledState>>,
     state: AppState,
     renderer: SurfaceRenderer,
     thumbs: Vec<DwmThumbnail>,
@@ -183,11 +198,56 @@ fn run_shell(trial_mode: bool) -> windows::core::Result<()> {
     state.windows = hyperui_win32::windows::enumerate_app_windows(own_pid);
     state.apps = hyperui_win32::apps::scan_start_menu_apps();
     state.audio = hyperui_win32::audio::get_audio_state();
-    state.radios = hyperui_win32::system::poll_radio_status();
-    state.brightness_percent = hyperui_win32::system::get_brightness_percent();
-    state.update_media(hyperui_win32::media::poll_media_info());
     if let Some(clip) = hyperui_win32::clipboard::read_clipboard_text() {
         state.record_clipboard(clip);
+    }
+
+    // Spawn a dedicated MTA background thread for all WinRT & WMI polling so the STA UI thread NEVER blocks or deadlocks.
+    let bg_state = Arc::new(Mutex::new(BgPolledState::default()));
+    let bg_stop = Arc::new(AtomicBool::new(false));
+    {
+        let bg_state_worker = Arc::clone(&bg_state);
+        let bg_stop_worker = Arc::clone(&bg_stop);
+        std::thread::spawn(move || {
+            hyperui_win32::system::init_mta_thread();
+            let mut art_seq: u64 = 1;
+            let mut last_art_key = String::new();
+            let mut last_art: Option<(u64, IconBitmap)> = None;
+
+            // Fetch initial brightness once on the background thread.
+            let initial_brightness = hyperui_win32::system::get_brightness_percent();
+            if let Ok(mut guard) = bg_state_worker.lock() {
+                guard.brightness = initial_brightness;
+            }
+
+            while !bg_stop_worker.load(Ordering::Relaxed) {
+                let radios = hyperui_win32::system::poll_radio_status();
+                let media = hyperui_win32::media::poll_media_info();
+                let key = if media.has_session && !media.title.is_empty() {
+                    format!("{}|{}", media.title, media.artist)
+                } else {
+                    String::new()
+                };
+                if key != last_art_key {
+                    last_art_key = key.clone();
+                    if key.is_empty() {
+                        last_art = None;
+                    } else {
+                        art_seq = art_seq.wrapping_add(1);
+                        let cache_id = 0x4000_0000_0000_0000u64 ^ art_seq;
+                        last_art = hyperui_win32::media::fetch_album_art(160)
+                            .map(|bmp| (cache_id, bmp));
+                    }
+                }
+                if let Ok(mut guard) = bg_state_worker.lock() {
+                    guard.radios = radios;
+                    guard.media = media;
+                    guard.media_art = last_art.clone();
+                    guard.media_art_key = last_art_key.clone();
+                }
+                std::thread::sleep(Duration::from_millis(1000));
+            }
+        });
     }
 
     let initial_dark = state.palette.is_dark;
@@ -224,6 +284,7 @@ fn run_shell(trial_mode: bool) -> windows::core::Result<()> {
             backdrop_surface: initial_surface,
             backdrop_visible: false,
             appbar,
+            bg_state,
             state,
             renderer,
             thumbs: Vec::new(),
@@ -266,6 +327,7 @@ fn run_shell(trial_mode: bool) -> windows::core::Result<()> {
         let _ = DestroyWindow(backdrop_hwnd);
     }
 
+    bg_stop.store(true, Ordering::Relaxed);
     RUNTIME.with(|slot| {
         *slot.borrow_mut() = None;
     });
@@ -945,8 +1007,24 @@ unsafe extern "system" fn wnd_proc(
                         if rt.state.dragging_volume_rect.is_none() {
                             rt.state.audio = hyperui_win32::audio::get_audio_state();
                         }
-                        rt.state.radios = hyperui_win32::system::poll_radio_status();
-                        rt.state.update_media(hyperui_win32::media::poll_media_info());
+                        if let Ok(bg) = rt.bg_state.try_lock() {
+                            rt.state.radios = bg.radios;
+                            if rt.state.dragging_brightness_rect.is_none()
+                                && rt.state.brightness_percent.is_none()
+                            {
+                                rt.state.brightness_percent = bg.brightness;
+                            }
+                            let art_clone = if bg.media_art_key != rt.state.media_art_key {
+                                bg.media_art.clone()
+                            } else {
+                                None
+                            };
+                            rt.state.apply_bg_media(
+                                bg.media.clone(),
+                                art_clone,
+                                &bg.media_art_key,
+                            );
+                        }
                         repaint = true;
                     } else if wparam.0 == TIMER_TASKBAR_ID
                         && !rt.state.trial_mode

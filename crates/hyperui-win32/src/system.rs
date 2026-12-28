@@ -1,12 +1,13 @@
-//! Native Windows 11 system controls: Wi-Fi & Bluetooth radios (WinRT),
+//! Native Windows 11 system controls: Wi-Fi & Bluetooth radios (WinRT on MTA),
 //! display brightness (WMI), Windows Settings deep links, and sleep/power actions.
 
 use std::os::windows::process::CommandExt;
 use std::process::Command;
 
 use windows::core::{w, HSTRING, PCWSTR};
-use windows::Devices::Radios::{Radio, RadioAccessStatus, RadioKind, RadioState};
+use windows::Devices::Radios::{Radio, RadioKind, RadioState};
 use windows::Win32::Foundation::HWND;
+use windows::Win32::System::Com::{CoInitializeEx, COINIT_MULTITHREADED};
 use windows::Win32::UI::Shell::ShellExecuteW;
 use windows::Win32::UI::WindowsAndMessaging::SW_SHOWNORMAL;
 
@@ -20,7 +21,16 @@ pub struct RadioStatus {
     pub bluetooth_on: bool,
 }
 
+/// Initialize a background worker thread as COM Multithreaded Apartment (MTA) so WinRT
+/// `.get()` calls never deadlock against the UI thread's STA message pump.
+pub fn init_mta_thread() {
+    unsafe {
+        let _ = CoInitializeEx(None, COINIT_MULTITHREADED);
+    }
+}
+
 /// Query live Wi-Fi and Bluetooth radio states via WinRT `Windows.Devices.Radios`.
+/// MUST be called from an MTA background thread (never the STA UI thread!).
 pub fn poll_radio_status() -> RadioStatus {
     let mut status = RadioStatus::default();
     let Ok(op) = Radio::GetRadiosAsync() else {
@@ -45,24 +55,27 @@ pub fn poll_radio_status() -> RadioStatus {
     status
 }
 
-/// Turn Wi-Fi (`RadioKind::WiFi`) on or off natively via WinRT.
-pub fn set_wifi_enabled(enable: bool) -> bool {
-    set_radio_state(RadioKind::WiFi, enable)
+/// Turn Wi-Fi (`RadioKind::WiFi`) on or off asynchronously on an MTA worker thread.
+pub fn set_wifi_enabled_async(enable: bool) {
+    std::thread::spawn(move || {
+        init_mta_thread();
+        if !set_radio_state(RadioKind::WiFi, enable) {
+            open_uri("ms-settings:network-wifi");
+        }
+    });
 }
 
-/// Turn Bluetooth (`RadioKind::Bluetooth`) on or off natively via WinRT.
-pub fn set_bluetooth_enabled(enable: bool) -> bool {
-    set_radio_state(RadioKind::Bluetooth, enable)
+/// Turn Bluetooth (`RadioKind::Bluetooth`) on or off asynchronously on an MTA worker thread.
+pub fn set_bluetooth_enabled_async(enable: bool) {
+    std::thread::spawn(move || {
+        init_mta_thread();
+        if !set_radio_state(RadioKind::Bluetooth, enable) {
+            open_uri("ms-settings:bluetooth");
+        }
+    });
 }
 
 fn set_radio_state(target_kind: RadioKind, enable: bool) -> bool {
-    if let Ok(access_op) = Radio::RequestAccessAsync() {
-        if let Ok(access) = access_op.get() {
-            if access != RadioAccessStatus::Allowed {
-                return false;
-            }
-        }
-    }
     let Ok(op) = Radio::GetRadiosAsync() else {
         return false;
     };
@@ -89,7 +102,8 @@ fn set_radio_state(target_kind: RadioKind, enable: bool) -> bool {
     changed
 }
 
-/// Read current laptop internal display brightness (0..=100) via WMI. Returns `None` on desktops without WMI brightness.
+/// Read current laptop internal display brightness (0..=100) via WMI.
+/// Should be called from a background thread.
 pub fn get_brightness_percent() -> Option<u8> {
     let out = Command::new("powershell")
         .args([
