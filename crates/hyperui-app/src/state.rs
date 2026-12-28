@@ -1,7 +1,7 @@
 //! Core HyperUI application state, interactive hit targets, and actions.
 
 use std::collections::HashMap;
-use std::time::Instant;
+use std::time::{Duration, Instant};
 
 use hyperui_anim::{Spring, SpringConfig};
 use hyperui_theme::{
@@ -14,7 +14,7 @@ use hyperui_win32::native::IconBitmap;
 use hyperui_win32::telemetry::TelemetrySnapshot;
 use hyperui_win32::windows::AppWindow;
 
-use crate::config::{AppConfig, BarEdge};
+use crate::config::{AppConfig, BarEdge, TodoItem};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum ActiveOverlay {
@@ -109,8 +109,12 @@ pub enum UiAction {
     Media(MediaCommand),
     ToggleFocusTimer,
     ResetFocusTimer,
+    DismissFocusAlert,
     AdjustFocusMinutes(i32),
     ToggleTodo(usize),
+    FocusTodoInput,
+    AddTodo,
+    DeleteTodo(usize),
     SetVolume(u8),
     ToggleMute,
     CycleTheme,
@@ -145,6 +149,9 @@ pub struct HitTarget {
 
 pub struct AppState {
     pub trial_mode: bool,
+    pub taskbar_restored: bool,
+    pub username: String,
+    pub user_initial: String,
     pub config: AppConfig,
     pub palette: ThemePalette,
     pub system_dark: bool,
@@ -159,6 +166,9 @@ pub struct AppState {
     pub pill_expand: Spring,
     pub dash_tab_spring: Spring,
     pub settings_tab_spring: Spring,
+    pub bar_reveal: Spring,
+    pub auto_hide_shown: bool,
+    pub auto_hide_leave_at: Option<Instant>,
     pub dock_hover_springs: HashMap<isize, Spring>,
     pub hovered_dock_index: Option<usize>,
     pub visualizer_phase: f32,
@@ -168,6 +178,9 @@ pub struct AppState {
     pub volume_scroll_rects: Vec<Rect>,
     pub dock_window_rects: Vec<(Rect, isize)>,
     pub dragging_volume_rect: Option<Rect>,
+    pub media_seek_rect: Option<Rect>,
+    /// Logical rect of the currently rendered overlay panel (used to sync the DWM blur backdrop).
+    pub active_overlay_rect: Option<Rect>,
 
     pub windows: Vec<AppWindow>,
     pub apps: Vec<AppEntry>,
@@ -177,14 +190,21 @@ pub struct AppState {
     pub cpu_history: Vec<f32>,
     pub audio: AudioState,
     pub media: MediaInfo,
+    pub media_pos_ms: f64,
+    pub media_art: Option<(u64, IconBitmap)>,
+    pub media_art_key: String,
+    pub media_art_seq: u64,
 
     pub search_query: String,
+    pub todo_input: String,
+    pub todo_input_active: bool,
     pub clipboard_history: Vec<String>,
     pub switcher_index: usize,
     pub switcher_thumb_slots: Vec<(isize, Rect)>,
 
     pub focus_running: bool,
     pub focus_remaining_secs: u32,
+    pub focus_alert_until: Option<Instant>,
     pub last_timer_tick: Instant,
 
     pub cursor: Point,
@@ -202,9 +222,22 @@ impl AppState {
             .map(|rgb| extract_accent_from_rgb(&rgb));
         let palette = build_palette(&config, system_dark, wallpaper_accent);
         let focus_secs = config.focus_minutes.max(1) * 60;
+        let username = std::env::var("USERNAME")
+            .ok()
+            .filter(|s| !s.trim().is_empty())
+            .unwrap_or_else(|| "User".to_string());
+        let user_initial = username
+            .chars()
+            .find(|c| c.is_alphanumeric())
+            .unwrap_or('U')
+            .to_uppercase()
+            .to_string();
 
         Self {
             trial_mode,
+            taskbar_restored: trial_mode,
+            username,
+            user_initial,
             config,
             palette,
             system_dark,
@@ -217,6 +250,9 @@ impl AppState {
             pill_expand: Spring::new(0.0, SpringConfig::pill()),
             dash_tab_spring: Spring::new(0.0, SpringConfig::snappy()),
             settings_tab_spring: Spring::new(0.0, SpringConfig::snappy()),
+            bar_reveal: Spring::new(1.0, SpringConfig::snappy()),
+            auto_hide_shown: true,
+            auto_hide_leave_at: None,
             dock_hover_springs: HashMap::new(),
             hovered_dock_index: None,
             visualizer_phase: 0.0,
@@ -224,6 +260,8 @@ impl AppState {
             volume_scroll_rects: Vec::new(),
             dock_window_rects: Vec::new(),
             dragging_volume_rect: None,
+            media_seek_rect: None,
+            active_overlay_rect: None,
             windows: Vec::new(),
             apps: Vec::new(),
             window_icons: HashMap::new(),
@@ -235,12 +273,19 @@ impl AppState {
             ],
             audio: AudioState::default(),
             media: MediaInfo::default(),
+            media_pos_ms: 0.0,
+            media_art: None,
+            media_art_key: String::new(),
+            media_art_seq: 1,
             search_query: String::new(),
+            todo_input: String::new(),
+            todo_input_active: false,
             clipboard_history: Vec::new(),
             switcher_index: 0,
             switcher_thumb_slots: Vec::new(),
             focus_running: false,
             focus_remaining_secs: focus_secs,
+            focus_alert_until: None,
             last_timer_tick: Instant::now(),
             cursor: Point::new(-1.0, -1.0),
             interactive_regions: Vec::new(),
@@ -253,6 +298,59 @@ impl AppState {
         self.cpu_history.push(cpu.clamp(0.0, 100.0));
         if self.cpu_history.len() > 20 {
             self.cpu_history.remove(0);
+        }
+    }
+
+    pub fn update_media(&mut self, next: MediaInfo) {
+        let track_changed = next.title != self.media.title || next.artist != self.media.artist;
+        let drift = (next.position_ms as f64 - self.media_pos_ms).abs();
+        if track_changed || !next.is_playing || drift > 1200.0 || next.duration_ms != self.media.duration_ms {
+            self.media_pos_ms = next.position_ms as f64;
+        }
+        self.media = next;
+
+        if self.media.has_session && !self.media.title.is_empty() {
+            let key = format!("{}|{}", self.media.title, self.media.artist);
+            if key != self.media_art_key {
+                self.media_art_key = key;
+                self.media_art_seq = self.media_art_seq.wrapping_add(1);
+                let cache_id = 0x4000_0000_0000_0000u64 ^ self.media_art_seq;
+                self.media_art = hyperui_win32::media::fetch_album_art(160)
+                    .map(|bmp| (cache_id, bmp));
+            }
+        } else {
+            self.media_art = None;
+            self.media_art_key.clear();
+        }
+    }
+
+    pub fn seek_media_fraction(&mut self, frac: f32) -> bool {
+        if self.media.duration_ms == 0 {
+            return false;
+        }
+        let target_ms =
+            (frac.clamp(0.0, 1.0) as f64 * self.media.duration_ms as f64).round() as u64;
+        self.media_pos_ms = target_ms as f64;
+        self.media.position_ms = target_ms;
+        hyperui_win32::media::seek_media_ms(target_ms);
+        true
+    }
+
+    pub fn is_focus_alert_active(&self) -> bool {
+        self.focus_alert_until
+            .map(|until| Instant::now() < until)
+            .unwrap_or(false)
+    }
+
+    pub fn set_bar_revealed(&mut self, revealed: bool) {
+        if self.auto_hide_shown != revealed {
+            self.auto_hide_shown = revealed;
+            let target = if revealed { 1.0 } else { 0.0 };
+            if self.config.overlay_animations {
+                self.bar_reveal.set_target(target);
+            } else {
+                self.bar_reveal.snap(target);
+            }
         }
     }
 
@@ -321,6 +419,13 @@ impl AppState {
 
         if self.overlay == ActiveOverlay::Start {
             self.search_query.clear();
+        }
+        if self.overlay != ActiveOverlay::Home {
+            self.todo_input_active = false;
+        }
+        if self.overlay != ActiveOverlay::None && self.config.auto_hide {
+            self.auto_hide_leave_at = None;
+            self.set_bar_revealed(true);
         }
         if self.overlay == ActiveOverlay::Switcher && !self.windows.is_empty() {
             self.switcher_index = 1.min(self.windows.len().saturating_sub(1));
@@ -411,6 +516,7 @@ impl AppState {
         let b = self.pill_expand.step(dt);
         let c = self.dash_tab_spring.step(dt);
         let d = self.settings_tab_spring.step(dt);
+        let e = self.bar_reveal.step(dt);
 
         let mut dock_moving = false;
         if self.config.dock_magnification {
@@ -432,6 +538,10 @@ impl AppState {
         }
 
         let mut vis_dirty = false;
+        if self.media.is_playing && self.media.duration_ms > 0 {
+            self.media_pos_ms =
+                (self.media_pos_ms + dt as f64 * 1000.0).min(self.media.duration_ms as f64);
+        }
         if self.rendered_overlay == ActiveOverlay::Home
             && (self.media.is_playing || self.dashboard_tab == DashboardTab::Media)
         {
@@ -440,16 +550,36 @@ impl AppState {
             vis_dirty = true;
         }
 
+        let mut timer_dirty = false;
         if self.focus_running && self.last_timer_tick.elapsed().as_secs() >= 1 {
             self.last_timer_tick = Instant::now();
-            if self.focus_remaining_secs > 0 {
+            if self.focus_remaining_secs > 1 {
                 self.focus_remaining_secs -= 1;
+                timer_dirty = true;
             } else {
+                self.focus_remaining_secs = 0;
                 self.focus_running = false;
+                self.focus_alert_until = Some(Instant::now() + Duration::from_secs(12));
+                hyperui_win32::native::play_notification_sound();
+                if self.config.auto_hide {
+                    self.auto_hide_leave_at = None;
+                    self.set_bar_revealed(true);
+                }
+                timer_dirty = true;
+            }
+        }
+        if let Some(until) = self.focus_alert_until {
+            if Instant::now() >= until {
+                self.focus_alert_until = None;
+                self.focus_remaining_secs = self.config.focus_minutes.max(1) * 60;
+                timer_dirty = true;
+            } else {
+                // Keep subtle pulse alive while focus-complete alert is showing.
+                vis_dirty = true;
             }
         }
 
-        (a || b || c || d || dock_moving || vis_dirty, needs_resize)
+        (a || b || c || d || e || dock_moving || vis_dirty || timer_dirty, needs_resize)
     }
 
     pub fn handle_action(&mut self, action: UiAction) {
@@ -498,11 +628,20 @@ impl AppState {
                 hyperui_win32::media::send_media_command(cmd);
             }
             UiAction::ToggleFocusTimer => {
+                self.focus_alert_until = None;
+                if !self.focus_running && self.focus_remaining_secs == 0 {
+                    self.focus_remaining_secs = self.config.focus_minutes.max(1) * 60;
+                }
                 self.focus_running = !self.focus_running;
                 self.last_timer_tick = Instant::now();
             }
             UiAction::ResetFocusTimer => {
                 self.focus_running = false;
+                self.focus_alert_until = None;
+                self.focus_remaining_secs = self.config.focus_minutes.max(1) * 60;
+            }
+            UiAction::DismissFocusAlert => {
+                self.focus_alert_until = None;
                 self.focus_remaining_secs = self.config.focus_minutes.max(1) * 60;
             }
             UiAction::AdjustFocusMinutes(delta) => {
@@ -516,6 +655,24 @@ impl AppState {
             UiAction::ToggleTodo(idx) => {
                 if let Some(t) = self.config.todos.get_mut(idx) {
                     t.done = !t.done;
+                    self.config.save();
+                }
+            }
+            UiAction::FocusTodoInput => {
+                self.todo_input_active = true;
+            }
+            UiAction::AddTodo => {
+                let text = self.todo_input.trim().to_string();
+                if !text.is_empty() {
+                    self.config.todos.insert(0, TodoItem { text, done: false });
+                    self.config.save();
+                }
+                self.todo_input.clear();
+                self.todo_input_active = false;
+            }
+            UiAction::DeleteTodo(idx) => {
+                if idx < self.config.todos.len() {
+                    self.config.todos.remove(idx);
                     self.config.save();
                 }
             }
@@ -588,6 +745,10 @@ impl AppState {
             }
             UiAction::ToggleAutoHide => {
                 self.config.auto_hide = !self.config.auto_hide;
+                if !self.config.auto_hide {
+                    self.auto_hide_leave_at = None;
+                    self.set_bar_revealed(true);
+                }
                 self.config.save();
             }
             UiAction::ToggleClock24h => {
@@ -654,7 +815,15 @@ impl AppState {
                 hyperui_win32::audio::lock_workstation();
             }
             UiAction::RestoreTaskbar => {
-                hyperui_win32::taskbar::restore_taskbar();
+                if self.taskbar_restored {
+                    if !self.trial_mode {
+                        hyperui_win32::taskbar::hide_taskbar();
+                        self.taskbar_restored = false;
+                    }
+                } else {
+                    hyperui_win32::taskbar::restore_taskbar();
+                    self.taskbar_restored = true;
+                }
             }
             UiAction::QuitApp => {
                 self.should_quit = true;
@@ -678,6 +847,6 @@ fn build_palette(
     palette.surface_bg = palette.surface_bg.with_alpha(alpha);
     palette.surface_elevated = palette
         .surface_elevated
-        .with_alpha((alpha + 0.12).min(0.98));
+        .with_alpha((alpha + 0.14).clamp(0.88, 0.97));
     palette
 }

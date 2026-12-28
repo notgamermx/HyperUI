@@ -37,13 +37,27 @@ pub fn render_ui(canvas: &mut Canvas<'_>, state: &mut AppState, width: f32, heig
     state.volume_slider_rects.clear();
     state.volume_scroll_rects.clear();
     state.dock_window_rects.clear();
+    state.media_seek_rect = None;
+    state.active_overlay_rect = None;
 
-    let bar_y = match state.config.bar_edge {
+    let reveal = if state.config.auto_hide {
+        state.bar_reveal.value().clamp(0.0, 1.0)
+    } else {
+        1.0
+    };
+    let slide_px = (1.0 - reveal) * (BAR_HEIGHT + BAR_MARGIN + 8.0);
+    let base_bar_y = match state.config.bar_edge {
         BarEdge::Bottom => (height - BAR_HEIGHT - BAR_MARGIN).max(0.0),
         BarEdge::Top => BAR_MARGIN,
     };
+    let bar_y = match state.config.bar_edge {
+        BarEdge::Bottom => base_bar_y + slide_px,
+        BarEdge::Top => base_bar_y - slide_px,
+    };
 
-    render_bar(canvas, state, width, bar_y);
+    if reveal > 0.02 || state.rendered_overlay != ActiveOverlay::None {
+        render_bar(canvas, state, width, bar_y);
+    }
 
     let active_ov = state.rendered_overlay;
     let anim_t = if state.config.overlay_animations {
@@ -57,8 +71,8 @@ pub fn render_ui(canvas: &mut Canvas<'_>, state: &mut AppState, width: f32, heig
     if active_ov != ActiveOverlay::None && anim_t > 0.01 {
         let panel_h = active_overlay_height(active_ov);
         let panel_y = match state.config.bar_edge {
-            BarEdge::Bottom => (bar_y - OVERLAY_GAP - panel_h).max(BAR_MARGIN),
-            BarEdge::Top => bar_y + BAR_HEIGHT + OVERLAY_GAP,
+            BarEdge::Bottom => (base_bar_y - OVERLAY_GAP - panel_h).max(BAR_MARGIN),
+            BarEdge::Top => base_bar_y + BAR_HEIGHT + OVERLAY_GAP,
         };
         let origin_x = match active_ov {
             ActiveOverlay::QuickSettings => width - BAR_MARGIN - 170.0,
@@ -110,9 +124,10 @@ fn render_bar(canvas: &mut Canvas<'_>, state: &mut AppState, width: f32, y: f32)
         p.surface_bg.with_alpha((p.surface_bg.a * 0.90).clamp(0.68, 0.88))
     };
 
-    // Determine widths of the 5 centered floating capsules
+    // Determine widths of the centered floating capsules
     let show_cpu = state.config.show_telemetry;
     let show_center = state.config.show_media_pill;
+    let show_clip = state.config.show_clipboard_btn;
     let show_orb = state.config.show_switcher_btn;
 
     let cpu_w = if show_cpu { 138.0 } else { 0.0 };
@@ -133,9 +148,10 @@ fn render_bar(canvas: &mut Canvas<'_>, state: &mut AppState, width: f32, y: f32)
         0
     };
     let dock_w = 14.0 + 34.0 + (max_dock_apps as f32) * 38.0 + 34.0 + 12.0;
+    let clip_w = if show_clip { h } else { 0.0 };
     let orb_w = if show_orb { h } else { 0.0 };
 
-    let mut pill_widths = Vec::with_capacity(5);
+    let mut pill_widths = Vec::with_capacity(6);
     if show_cpu {
         pill_widths.push(cpu_w);
     }
@@ -144,6 +160,9 @@ fn render_bar(canvas: &mut Canvas<'_>, state: &mut AppState, width: f32, y: f32)
         pill_widths.push(center_w);
     }
     pill_widths.push(dock_w);
+    if show_clip {
+        pill_widths.push(clip_w);
+    }
     if show_orb {
         pill_widths.push(orb_w);
     }
@@ -306,31 +325,69 @@ fn render_bar(canvas: &mut Canvas<'_>, state: &mut AppState, width: f32, y: f32)
         state.interactive_regions.push(pill_rect);
         state.volume_scroll_rects.push(pill_rect);
 
-        let show_media_card =
-            state.focus_running || (state.media.has_session && state.media.is_playing && !state.media.title.is_empty());
+        let focus_alert = state.is_focus_alert_active();
+        let show_media_card = focus_alert
+            || state.focus_running
+            || (state.media.has_session && state.media.is_playing && !state.media.title.is_empty());
 
         if show_media_card {
-            // Now Playing / Focus Card (matches Screenshot 2 center card!)
-            let hov = push_hit(state, pill_rect, UiAction::ToggleOverlay(ActiveOverlay::Home));
-            let bg = if state.overlay == ActiveOverlay::Home || hov {
+            // Now Playing / Focus Card
+            let card_action = if focus_alert {
+                UiAction::DismissFocusAlert
+            } else {
+                UiAction::ToggleOverlay(ActiveOverlay::Home)
+            };
+            let hov = push_hit(state, pill_rect, card_action);
+            let tint = if focus_alert { p.success } else { p.accent };
+            let bg = if focus_alert {
+                pill_bg.mix(p.success, if hov { 0.34 } else { 0.24 })
+            } else if state.overlay == ActiveOverlay::Home || hov {
                 pill_bg.mix(p.accent, 0.22)
             } else {
                 pill_bg.mix(p.accent, 0.10)
             };
-            canvas.liquid_pill(pill_rect, r_pill, bg, p.accent, p.is_dark);
+            canvas.liquid_pill(pill_rect, r_pill, bg, tint, p.is_dark);
 
-            // Glowing circular accent badge on left
+            // Glowing circular accent badge on left (or mini album art when playing music!)
             let badge_c = Point::new(pill_rect.x + 22.0, pill_rect.center().y);
-            canvas.fill_circle(badge_c, 13.5, p.accent);
-            let badge_r = Rect::new(badge_c.x - 8.0, badge_c.y - 8.0, 16.0, 16.0);
-            if state.focus_running {
-                canvas.draw_ring_gauge(badge_c, 6.5, 0.72, Rgba::from_hex(0x0B1014).with_alpha(0.30), Rgba::from_hex(0x0B1014));
+            if focus_alert {
+                canvas.fill_circle(badge_c, 13.5, p.success);
+                canvas.draw_text(
+                    "✓",
+                    Rect::new(badge_c.x - 10.0, badge_c.y - 10.0, 20.0, 20.0),
+                    13.0,
+                    FontWeight::Bold,
+                    TextAlign::Center,
+                    Rgba::from_hex(0x0B1014),
+                );
+            } else if state.focus_running {
+                canvas.fill_circle(badge_c, 13.5, p.accent);
+                let total = (state.config.focus_minutes.max(1) * 60) as f32;
+                let frac = (state.focus_remaining_secs as f32 / total).clamp(0.05, 1.0);
+                canvas.draw_ring_gauge(
+                    badge_c,
+                    6.5,
+                    frac,
+                    Rgba::from_hex(0x0B1014).with_alpha(0.30),
+                    Rgba::from_hex(0x0B1014),
+                );
+            } else if let Some((art_key, bmp)) = state.media_art.as_ref() {
+                let art_r = Rect::new(badge_c.x - 13.5, badge_c.y - 13.5, 27.0, 27.0);
+                canvas.draw_bgra_rounded(*art_key, art_r, 13.5, bmp.size, &bmp.bgra);
+                canvas.stroke_circle(badge_c, 13.5, 1.1, p.accent.with_alpha(0.7));
             } else {
+                canvas.fill_circle(badge_c, 13.5, p.accent);
+                let badge_r = Rect::new(badge_c.x - 8.0, badge_c.y - 8.0, 16.0, 16.0);
                 canvas.draw_music_icon(badge_r, Rgba::from_hex(0x0B1014));
             }
 
             // Title + Subtitle
-            let (title, subtitle) = if state.focus_running {
+            let (title, subtitle) = if focus_alert {
+                (
+                    "Focus Complete!".to_string(),
+                    "Session finished • Click to dismiss".to_string(),
+                )
+            } else if state.focus_running {
                 let mins = state.focus_remaining_secs / 60;
                 let secs = state.focus_remaining_secs % 60;
                 (
@@ -346,7 +403,7 @@ fn render_bar(canvas: &mut Canvas<'_>, state: &mut AppState, width: f32, y: f32)
                 (truncate(&state.media.title, 22), artist)
             };
             let text_x = pill_rect.x + 42.0;
-            let text_w = (pill_rect.w - 78.0).max(40.0);
+            let text_w = (pill_rect.w - if focus_alert { 54.0 } else { 78.0 }).max(40.0);
             canvas.draw_text(
                 &title,
                 Rect::new(text_x, y + 5.0, text_w, 17.0),
@@ -364,21 +421,23 @@ fn render_bar(canvas: &mut Canvas<'_>, state: &mut AppState, width: f32, y: f32)
                 p.text_secondary,
             );
 
-            // Quick play/pause button on right
-            let ctrl_rect = Rect::new(pill_rect.right() - 32.0, y + 8.0, 24.0, h - 16.0);
-            let ctrl_hov = push_hit(
-                state,
-                ctrl_rect,
-                if state.focus_running {
-                    UiAction::ToggleFocusTimer
-                } else {
-                    UiAction::Media(MediaCommand::TogglePlayPause)
-                },
-            );
-            if ctrl_hov {
-                canvas.fill_rounded_rect(ctrl_rect, 8.0, p.surface_hover);
+            // Quick play/pause button on right (hidden during focus-complete banner)
+            if !focus_alert {
+                let ctrl_rect = Rect::new(pill_rect.right() - 32.0, y + 8.0, 24.0, h - 16.0);
+                let ctrl_hov = push_hit(
+                    state,
+                    ctrl_rect,
+                    if state.focus_running {
+                        UiAction::ToggleFocusTimer
+                    } else {
+                        UiAction::Media(MediaCommand::TogglePlayPause)
+                    },
+                );
+                if ctrl_hov {
+                    canvas.fill_rounded_rect(ctrl_rect, 8.0, p.surface_hover);
+                }
+                canvas.draw_pause_icon(ctrl_rect.inset(5.0, 6.0), p.text_secondary);
             }
-            canvas.draw_pause_icon(ctrl_rect.inset(5.0, 6.0), p.text_secondary);
         } else {
             // Interactive Volume Slider Capsule (matches Screenshot 1 center pill!)
             canvas.liquid_pill(pill_rect, r_pill, pill_bg, p.accent, p.is_dark);
@@ -578,6 +637,42 @@ fn render_bar(canvas: &mut Canvas<'_>, state: &mut AppState, width: f32, y: f32)
     }
 
     // -------------------------------------------------------------------------
+    // PILL 4b: Clipboard History Button
+    // -------------------------------------------------------------------------
+    if show_clip {
+        let clip_rect = Rect::new(x, y, clip_w, h);
+        state.interactive_regions.push(clip_rect);
+        let clip_hov = push_hit(
+            state,
+            clip_rect,
+            UiAction::ToggleOverlay(ActiveOverlay::Clipboard),
+        );
+        let bg = if state.overlay == ActiveOverlay::Clipboard {
+            pill_bg.mix(p.accent, 0.24)
+        } else if clip_hov {
+            pill_bg.mix(p.accent, 0.14)
+        } else {
+            pill_bg
+        };
+        canvas.liquid_pill(clip_rect, r_pill, bg, p.accent, p.is_dark);
+        let icon_r = Rect::new(
+            clip_rect.center().x - 9.0,
+            clip_rect.center().y - 9.0,
+            18.0,
+            18.0,
+        );
+        canvas.draw_clipboard_icon(
+            icon_r,
+            if state.overlay == ActiveOverlay::Clipboard {
+                p.accent
+            } else {
+                p.text_secondary
+            },
+        );
+        x += clip_w + gap;
+    }
+
+    // -------------------------------------------------------------------------
     // PILL 5: Far-Right Circular Ring Gauge Orb (Window Switcher / RAM Ring)
     // -------------------------------------------------------------------------
     if show_orb {
@@ -636,12 +731,14 @@ fn render_home_panel(canvas: &mut Canvas<'_>, state: &mut AppState, width: f32, 
     let p = state.palette;
     let w = 684.0f32.min(width - 28.0);
     let panel = Rect::new((width - w) * 0.5, y, w, h);
+    state.active_overlay_rect = Some(panel);
     let panel_bg = if p.is_dark {
-        Rgba::from_hex(0x0E1218)
-            .mix(p.accent, 0.10)
-            .with_alpha((p.surface_elevated.a * 0.94).clamp(0.76, 0.96))
+        Rgba::from_hex(0x0B0E15)
+            .mix(p.accent, 0.07)
+            .with_alpha(p.surface_elevated.a.clamp(0.92, 0.97))
     } else {
         p.surface_elevated
+            .with_alpha(p.surface_elevated.a.clamp(0.93, 0.98))
     };
     canvas.liquid_pill(panel, 24.0, panel_bg, p.accent, p.is_dark);
 
@@ -787,7 +884,7 @@ fn render_dash_overview(canvas: &mut Canvas<'_>, state: &mut AppState, area: Rec
     canvas.fill_circle(av_c, 24.0, p.accent_soft);
     canvas.fill_circle(av_c, 20.0, p.accent);
     canvas.draw_text(
-        "H",
+        &state.user_initial,
         Rect::new(av_c.x - 16.0, av_c.y - 16.0, 32.0, 32.0),
         16.0,
         FontWeight::Bold,
@@ -802,7 +899,7 @@ fn render_dash_overview(canvas: &mut Canvas<'_>, state: &mut AppState, area: Rec
     let info_x = prof_r.x + 70.0;
     let info_w = (prof_r.w - 78.0).max(60.0);
     canvas.draw_text(
-        "OS : Windows 11",
+        &format!("User : {}", truncate(&state.username, 16)),
         Rect::new(info_x, prof_r.y + 14.0, info_w, 18.0),
         11.5,
         FontWeight::Medium,
@@ -810,7 +907,7 @@ fn render_dash_overview(canvas: &mut Canvas<'_>, state: &mut AppState, area: Rec
         p.text_primary,
     );
     canvas.draw_text(
-        "Shell : HyperUI Glass",
+        "OS : Windows 11",
         Rect::new(info_x, prof_r.y + 33.0, info_w, 18.0),
         11.5,
         FontWeight::Regular,
@@ -920,9 +1017,14 @@ fn render_dash_overview(canvas: &mut Canvas<'_>, state: &mut AppState, area: Rec
     // Album / Accent art tile
     let art_s = 74.0;
     let art_r = Rect::new(media_r.center().x - art_s * 0.5, media_r.y + 14.0, art_s, art_s);
-    canvas.fill_rounded_rect(art_r, 16.0, p.accent_soft);
-    canvas.stroke_rounded_rect(art_r, 16.0, 1.2, p.accent.with_alpha(0.6));
-    canvas.draw_music_icon(art_r.inset(20.0, 20.0), p.accent);
+    if let Some((art_key, bmp)) = state.media_art.as_ref() {
+        canvas.draw_bgra_rounded(*art_key, art_r, 16.0, bmp.size, &bmp.bgra);
+        canvas.stroke_rounded_rect(art_r, 16.0, 1.2, p.accent.with_alpha(0.6));
+    } else {
+        canvas.fill_rounded_rect(art_r, 16.0, p.accent_soft);
+        canvas.stroke_rounded_rect(art_r, 16.0, 1.2, p.accent.with_alpha(0.6));
+        canvas.draw_music_icon(art_r.inset(20.0, 20.0), p.accent);
+    }
 
     let track = if state.media.title.is_empty() {
         "No media playing"
@@ -1002,7 +1104,7 @@ fn render_dash_media(canvas: &mut Canvas<'_>, state: &mut AppState, area: Rect) 
     canvas.fill_rounded_rect(area, 18.0, card_bg);
     canvas.stroke_rounded_rect(area, 18.0, 1.0, p.border);
 
-    // Left: Circular Radial Audio Visualizer + Glowing Disc
+    // Left: Circular Radial Audio Visualizer + Album Art Disc
     let vis_center = Point::new(area.x + 116.0, area.center().y);
     canvas.draw_radial_visualizer(
         vis_center,
@@ -1012,12 +1114,18 @@ fn render_dash_media(canvas: &mut Canvas<'_>, state: &mut AppState, area: Rect) 
         state.media.is_playing,
         p.accent,
     );
-    canvas.fill_circle(vis_center, 46.0, p.accent_soft);
-    canvas.fill_circle(vis_center, 36.0, p.surface_bg);
-    canvas.draw_music_icon(
-        Rect::new(vis_center.x - 16.0, vis_center.y - 16.0, 32.0, 32.0),
-        p.accent,
-    );
+    if let Some((art_key, bmp)) = state.media_art.as_ref() {
+        let art_r = Rect::new(vis_center.x - 44.0, vis_center.y - 44.0, 88.0, 88.0);
+        canvas.draw_bgra_rounded(*art_key, art_r, 44.0, bmp.size, &bmp.bgra);
+        canvas.stroke_circle(vis_center, 44.0, 2.0, p.accent.with_alpha(0.75));
+    } else {
+        canvas.fill_circle(vis_center, 46.0, p.accent_soft);
+        canvas.fill_circle(vis_center, 36.0, p.surface_bg);
+        canvas.draw_music_icon(
+            Rect::new(vis_center.x - 16.0, vis_center.y - 16.0, 32.0, 32.0),
+            p.accent,
+        );
+    }
 
     // Center: Track info + large circular controls + source badge
     let mid_x = area.x + 226.0;
@@ -1085,18 +1193,64 @@ fn render_dash_media(canvas: &mut Canvas<'_>, state: &mut AppState, area: Rect) 
     }
     canvas.draw_next_icon(next_r, p.text_primary);
 
-    // Decorative playback progress wave bar
-    let prog_r = Rect::new(mid_x + 14.0, ctrl_y + 58.0, mid_w - 28.0, 5.0);
-    let fake_frac = if state.media.is_playing {
-        0.35 + 0.25 * (state.visualizer_phase * 0.25).sin().abs()
+    // Real playback progress bar with click-to-seek and current/total timestamps
+    let prog_r = Rect::new(mid_x + 14.0, ctrl_y + 56.0, mid_w - 28.0, 6.0);
+    let dur_ms = state.media.duration_ms;
+    let pos_ms = if dur_ms > 0 {
+        (state.media_pos_ms.round() as u64).min(dur_ms)
     } else {
-        0.18
+        0
     };
-    canvas.progress_bar(prog_r, fake_frac, Rgba::WHITE.with_alpha(0.14), p.accent);
+    let progress_frac = if dur_ms > 0 {
+        (pos_ms as f32 / dur_ms as f32).clamp(0.0, 1.0)
+    } else {
+        0.0
+    };
+    let seek_hit = Rect::new(prog_r.x, prog_r.y - 8.0, prog_r.w, prog_r.h + 16.0);
+    if dur_ms > 0 {
+        state.media_seek_rect = Some(seek_hit);
+    }
+    let seek_hov = dur_ms > 0 && seek_hit.contains(state.cursor);
+    canvas.progress_bar(prog_r, progress_frac, Rgba::WHITE.with_alpha(0.16), p.accent);
+    if dur_ms > 0 {
+        let thumb_x = prog_r.x + prog_r.w * progress_frac;
+        let thumb_c = Point::new(thumb_x, prog_r.center().y);
+        let thumb_r = if seek_hov { 6.0 } else { 4.2 };
+        canvas.fill_circle(thumb_c, thumb_r + 1.4, p.accent.with_alpha(0.32));
+        canvas.fill_circle(thumb_c, thumb_r, p.text_primary);
+    }
+
+    let time_y = prog_r.bottom() + 4.0;
+    let cur_str = if dur_ms > 0 {
+        format_mm_ss(pos_ms)
+    } else {
+        "--:--".to_string()
+    };
+    let tot_str = if dur_ms > 0 {
+        format_mm_ss(dur_ms)
+    } else {
+        "--:--".to_string()
+    };
+    canvas.draw_mono_text(
+        &cur_str,
+        Rect::new(prog_r.x, time_y, 56.0, 14.0),
+        10.0,
+        FontWeight::Medium,
+        TextAlign::Left,
+        p.text_secondary,
+    );
+    canvas.draw_mono_text(
+        &tot_str,
+        Rect::new(prog_r.right() - 56.0, time_y, 56.0, 14.0),
+        10.0,
+        FontWeight::Medium,
+        TextAlign::Right,
+        p.text_secondary,
+    );
 
     // Source badge pill
     let badge_w = 136.0;
-    let badge_r = Rect::new(mid_cx - badge_w * 0.5, prog_r.bottom() + 18.0, badge_w, 26.0);
+    let badge_r = Rect::new(mid_cx - badge_w * 0.5, time_y + 18.0, badge_w, 24.0);
     canvas.fill_rounded_rect(badge_r, 13.0, p.accent_soft);
     canvas.draw_text(
         if state.media.is_playing {
@@ -1153,15 +1307,33 @@ fn render_dash_performance(canvas: &mut Canvas<'_>, state: &mut AppState, area: 
 
     // Top-right: Focus Timer Card
     let timer_card = Rect::new(cpu_card.right() + gap, area.y, right_w, 132.0);
-    canvas.fill_rounded_rect(timer_card, 16.0, card_bg);
-    canvas.stroke_rounded_rect(timer_card, 16.0, 1.0, p.border);
+    let focus_alert = state.is_focus_alert_active();
+    canvas.fill_rounded_rect(
+        timer_card,
+        16.0,
+        if focus_alert {
+            p.success.with_alpha(0.16)
+        } else {
+            card_bg
+        },
+    );
+    canvas.stroke_rounded_rect(
+        timer_card,
+        16.0,
+        1.0,
+        if focus_alert { p.success } else { p.border },
+    );
     canvas.draw_text(
-        "Focus Timer",
+        if focus_alert {
+            "Focus Complete!"
+        } else {
+            "Focus Timer"
+        },
         Rect::new(timer_card.x + 14.0, timer_card.y + 10.0, timer_card.w - 28.0, 18.0),
         12.0,
         FontWeight::SemiBold,
         TextAlign::Left,
-        p.text_secondary,
+        if focus_alert { p.success } else { p.text_secondary },
     );
     let mins = state.focus_remaining_secs / 60;
     let secs = state.focus_remaining_secs % 60;
@@ -1171,25 +1343,36 @@ fn render_dash_performance(canvas: &mut Canvas<'_>, state: &mut AppState, area: 
         28.0,
         FontWeight::Bold,
         TextAlign::Left,
-        p.text_primary,
+        if focus_alert { p.success } else { p.text_primary },
     );
     let bw = (timer_card.w - 36.0) * 0.5;
-    draw_button(
-        canvas,
-        state,
-        Rect::new(timer_card.x + 14.0, timer_card.bottom() - 40.0, bw, 28.0),
-        if state.focus_running { "Pause" } else { "Start" },
-        UiAction::ToggleFocusTimer,
-        true,
-    );
-    draw_button(
-        canvas,
-        state,
-        Rect::new(timer_card.x + 22.0 + bw, timer_card.bottom() - 40.0, bw, 28.0),
-        "Reset",
-        UiAction::ResetFocusTimer,
-        false,
-    );
+    if focus_alert {
+        draw_button(
+            canvas,
+            state,
+            Rect::new(timer_card.x + 14.0, timer_card.bottom() - 40.0, timer_card.w - 28.0, 28.0),
+            "Dismiss Alert",
+            UiAction::DismissFocusAlert,
+            true,
+        );
+    } else {
+        draw_button(
+            canvas,
+            state,
+            Rect::new(timer_card.x + 14.0, timer_card.bottom() - 40.0, bw, 28.0),
+            if state.focus_running { "Pause" } else { "Start" },
+            UiAction::ToggleFocusTimer,
+            true,
+        );
+        draw_button(
+            canvas,
+            state,
+            Rect::new(timer_card.x + 22.0 + bw, timer_card.bottom() - 40.0, bw, 28.0),
+            "Reset",
+            UiAction::ResetFocusTimer,
+            false,
+        );
+    }
 
     // Bottom row: RAM, Disk, Network cards + To-Do preview
     let bot_y = cpu_card.bottom() + gap;
@@ -1253,46 +1436,129 @@ fn render_dash_performance(canvas: &mut Canvas<'_>, state: &mut AppState, area: 
         p.text_secondary,
     );
 
-    // Bottom-right: Quick To-Do List
+    // Bottom-right: Quick To-Do List (with inline Add & Delete)
     let todo_r = Rect::new(timer_card.x, bot_y, right_w, bot_h);
     canvas.fill_rounded_rect(todo_r, 16.0, card_bg);
     canvas.stroke_rounded_rect(todo_r, 16.0, 1.0, p.border);
     canvas.draw_text(
         "Quick Tasks",
-        Rect::new(todo_r.x + 14.0, todo_r.y + 10.0, right_w - 28.0, 18.0),
+        Rect::new(todo_r.x + 14.0, todo_r.y + 8.0, right_w - 78.0, 20.0),
         11.5,
         FontWeight::SemiBold,
         TextAlign::Left,
         p.text_secondary,
     );
+    let add_btn = Rect::new(todo_r.right() - 56.0, todo_r.y + 7.0, 44.0, 20.0);
+    let add_hov = push_hit(state, add_btn, UiAction::FocusTodoInput);
+    canvas.fill_rounded_rect(
+        add_btn,
+        6.0,
+        if state.todo_input_active || add_hov {
+            p.accent_soft
+        } else {
+            p.surface_bg
+        },
+    );
+    canvas.draw_text(
+        "+ Add",
+        add_btn,
+        10.5,
+        FontWeight::SemiBold,
+        TextAlign::Center,
+        p.accent,
+    );
+
+    let mut list_y = todo_r.y + 32.0;
+    let max_visible = if state.todo_input_active {
+        let input_r = Rect::new(todo_r.x + 10.0, list_y, todo_r.w - 46.0, 24.0);
+        canvas.fill_rounded_rect(input_r, 7.0, p.surface_bg);
+        canvas.stroke_rounded_rect(input_r, 7.0, 1.0, p.accent.with_alpha(0.75));
+        let input_txt = if state.todo_input.is_empty() {
+            "New task (Enter)...".to_string()
+        } else {
+            format!("{}|", truncate(&state.todo_input, 22))
+        };
+        canvas.draw_text(
+            &input_txt,
+            input_r.inset(7.0, 0.0),
+            11.0,
+            FontWeight::Regular,
+            TextAlign::Left,
+            if state.todo_input.is_empty() {
+                p.text_muted
+            } else {
+                p.text_primary
+            },
+        );
+        let ok_btn = Rect::new(input_r.right() + 4.0, list_y, 22.0, 24.0);
+        let ok_hov = push_hit(state, ok_btn, UiAction::AddTodo);
+        canvas.fill_rounded_rect(ok_btn, 7.0, if ok_hov { p.accent } else { p.accent_soft });
+        canvas.draw_text(
+            "✓",
+            ok_btn,
+            11.5,
+            FontWeight::Bold,
+            TextAlign::Center,
+            if ok_hov {
+                Rgba::from_hex(0x0B1014)
+            } else {
+                p.accent
+            },
+        );
+        list_y += 28.0;
+        2
+    } else {
+        3
+    };
+
     let todos: Vec<(usize, String, bool)> = state
         .config
         .todos
         .iter()
         .enumerate()
-        .take(3)
+        .take(max_visible)
         .map(|(i, t)| (i, t.text.clone(), t.done))
         .collect();
-    for (idx, text, done) in todos {
-        let row = Rect::new(
-            todo_r.x + 10.0,
-            todo_r.y + 32.0 + (idx as f32) * 28.0,
-            todo_r.w - 20.0,
-            24.0,
-        );
-        if push_hit(state, row, UiAction::ToggleTodo(idx)) {
-            canvas.fill_rounded_rect(row, 8.0, p.surface_hover);
-        }
-        let cb_r = Rect::new(row.x + 6.0, row.center().y - 6.5, 13.0, 13.0);
-        canvas.draw_checkbox(cb_r, done, p.text_muted, p.accent);
+    if todos.is_empty() && !state.todo_input_active {
         canvas.draw_text(
-            &truncate(&text, 28),
-            Rect::new(row.x + 25.0, row.y, row.w - 30.0, row.h),
-            11.5,
+            "No tasks yet • Click + Add",
+            Rect::new(todo_r.x + 12.0, list_y + 18.0, todo_r.w - 24.0, 20.0),
+            11.0,
             FontWeight::Regular,
-            TextAlign::Left,
-            if done { p.text_muted } else { p.text_primary },
+            TextAlign::Center,
+            p.text_muted,
         );
+    } else {
+        for (slot_idx, (idx, text, done)) in todos.into_iter().enumerate() {
+            let row_y = list_y + (slot_idx as f32) * 26.0;
+            let del_r = Rect::new(todo_r.right() - 28.0, row_y + 2.0, 20.0, 20.0);
+            let toggle_r = Rect::new(todo_r.x + 10.0, row_y, todo_r.w - 40.0, 24.0);
+            if push_hit(state, toggle_r, UiAction::ToggleTodo(idx)) {
+                canvas.fill_rounded_rect(toggle_r, 8.0, p.surface_hover);
+            }
+            let cb_r = Rect::new(toggle_r.x + 5.0, toggle_r.center().y - 6.5, 13.0, 13.0);
+            canvas.draw_checkbox(cb_r, done, p.text_muted, p.accent);
+            canvas.draw_text(
+                &truncate(&text, 24),
+                Rect::new(toggle_r.x + 23.0, toggle_r.y, toggle_r.w - 26.0, toggle_r.h),
+                11.5,
+                FontWeight::Regular,
+                TextAlign::Left,
+                if done { p.text_muted } else { p.text_primary },
+            );
+            let del_hov = push_hit(state, del_r, UiAction::DeleteTodo(idx));
+            if del_hov {
+                canvas.fill_rounded_rect(del_r, 6.0, p.danger.with_alpha(0.22));
+            }
+            canvas.draw_text(
+                "×",
+                del_r,
+                13.0,
+                FontWeight::SemiBold,
+                TextAlign::Center,
+                if del_hov { p.danger } else { p.text_muted },
+            );
+        }
     }
 }
 
@@ -1496,6 +1762,7 @@ fn render_start_panel(canvas: &mut Canvas<'_>, state: &mut AppState, width: f32,
     let p = state.palette;
     let w = 480.0f32.min(width - 24.0);
     let panel = Rect::new(BAR_MARGIN, y, w, h);
+    state.active_overlay_rect = Some(panel);
     canvas.glass_island(
         panel,
         20.0,
@@ -1609,6 +1876,7 @@ fn render_switcher_panel(
     let p = state.palette;
     let w = 680.0f32.min(width - 24.0);
     let panel = Rect::new((width - w) * 0.5, y, w, h);
+    state.active_overlay_rect = Some(panel);
     canvas.glass_island(
         panel,
         20.0,
@@ -1708,6 +1976,7 @@ fn render_clipboard_panel(
     let p = state.palette;
     let w = 420.0f32.min(width - 24.0);
     let panel = Rect::new(BAR_MARGIN, y, w, h);
+    state.active_overlay_rect = Some(panel);
     canvas.glass_island(
         panel,
         20.0,
@@ -1771,6 +2040,7 @@ fn render_quick_settings(
     let p = state.palette;
     let w = 340.0f32.min(width - 24.0);
     let panel = Rect::new(width - BAR_MARGIN - w, y, w, h);
+    state.active_overlay_rect = Some(panel);
     state.volume_scroll_rects.push(panel);
     canvas.glass_island(
         panel,
@@ -1916,6 +2186,7 @@ fn render_settings_panel(
     let p = state.palette;
     let w = 480.0f32.min(width - 24.0);
     let panel = Rect::new(width - BAR_MARGIN - w, y, w, h);
+    state.active_overlay_rect = Some(panel);
     canvas.glass_island(
         panel,
         20.0,
@@ -2283,11 +2554,16 @@ fn render_settings_panel(
         UiAction::ResetDefaults,
         false,
     );
+    let taskbar_lbl = if !state.trial_mode && state.taskbar_restored {
+        "Hide Taskbar"
+    } else {
+        "Restore Taskbar"
+    };
     draw_button(
         canvas,
         state,
         Rect::new(content_x + bw + 8.0, fy, bw, 30.0),
-        "Restore Taskbar",
+        taskbar_lbl,
         UiAction::RestoreTaskbar,
         false,
     );
@@ -2443,4 +2719,11 @@ fn truncate(s: &str, max_chars: usize) -> String {
         out.push('…');
         out
     }
+}
+
+fn format_mm_ss(ms: u64) -> String {
+    let total_secs = ms / 1000;
+    let mins = total_secs / 60;
+    let secs = total_secs % 60;
+    format!("{}:{:02}", mins, secs)
 }

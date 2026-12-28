@@ -8,6 +8,13 @@ extern "C" {
     fn hyperui_extract_path_icon_bgra(path_utf16: *const u16, size: i32, out_bgra: *mut u8)
         -> bool;
     fn hyperui_sample_wallpaper_rgb(out_rgb: *mut u8, grid_w: i32, grid_h: i32) -> bool;
+    fn hyperui_decode_image_bgra(
+        data: *const u8,
+        len: usize,
+        target_size: i32,
+        out_bgra: *mut u8,
+    ) -> bool;
+    fn hyperui_play_notification_sound();
 }
 
 /// Premultiplied BGRA32 icon bitmap extracted by the C++ GDI/Shell helper.
@@ -54,5 +61,29 @@ pub fn sample_wallpaper_rgb(grid_w: u32, grid_h: u32) -> Option<Vec<u8>> {
         Some(rgb)
     } else {
         None
+    }
+}
+
+/// Decode an encoded image buffer (PNG/JPEG/BMP/WebP) to a square premultiplied BGRA32 bitmap via WIC.
+pub fn decode_image_bgra(data: &[u8], target_size: u32) -> Option<IconBitmap> {
+    if data.is_empty() {
+        return None;
+    }
+    let size = target_size.clamp(16, 512);
+    let mut bgra = vec![0u8; (size * size * 4) as usize];
+    let ok = unsafe {
+        hyperui_decode_image_bgra(data.as_ptr(), data.len(), size as i32, bgra.as_mut_ptr())
+    };
+    if ok {
+        Some(IconBitmap { size, bgra })
+    } else {
+        None
+    }
+}
+
+/// Play the native Windows notification chime asynchronously.
+pub fn play_notification_sound() {
+    unsafe {
+        hyperui_play_notification_sound();
     }
 }

@@ -246,6 +246,7 @@ impl SurfaceRenderer {
 
         {
             let mut canvas = Canvas {
+                d2d: &self.d2d,
                 target: &target,
                 brush: &brush,
                 round_stroke: &round_stroke,
@@ -310,6 +311,7 @@ impl SurfaceRenderer {
 
 /// Immediate-mode drawing surface passed to UI views.
 pub struct Canvas<'a> {
+    d2d: &'a ID2D1Factory,
     target: &'a ID2D1DCRenderTarget,
     brush: &'a ID2D1SolidColorBrush,
     round_stroke: &'a ID2D1StrokeStyle,
@@ -856,6 +858,39 @@ impl<'a> Canvas<'a> {
         self.stroke_rounded_rect(r2, 2.2, 1.5, color);
     }
 
+    /// Draw a crisp vector clipboard icon (for the Clipboard History button on the bar).
+    pub fn draw_clipboard_icon(&self, rect: Rect, color: Rgba) {
+        let board = Rect::new(
+            rect.x + rect.w * 0.16,
+            rect.y + rect.h * 0.18,
+            rect.w * 0.68,
+            rect.h * 0.76,
+        );
+        self.stroke_rounded_rect(board, 2.6, 1.4, color);
+        let clip_w = board.w * 0.48;
+        let clip = Rect::new(
+            board.center().x - clip_w * 0.5,
+            rect.y + rect.h * 0.06,
+            clip_w,
+            rect.h * 0.20,
+        );
+        self.fill_rounded_rect(clip, 1.8, color);
+        let lx0 = board.x + board.w * 0.22;
+        let lx1 = board.right() - board.w * 0.22;
+        self.draw_line(
+            Point::new(lx0, board.y + board.h * 0.44),
+            Point::new(lx1, board.y + board.h * 0.44),
+            1.25,
+            color.with_alpha(color.a * 0.85),
+        );
+        self.draw_line(
+            Point::new(lx0, board.y + board.h * 0.68),
+            Point::new(lx0 + (lx1 - lx0) * 0.72, board.y + board.h * 0.68),
+            1.25,
+            color.with_alpha(color.a * 0.85),
+        );
+    }
+
     /// Draw a crisp vector checkbox (avoids blurry Unicode checkbox glyphs).
     pub fn draw_checkbox(&self, rect: Rect, checked: bool, border: Rgba, accent: Rgba) {
         if checked {
@@ -1120,6 +1155,48 @@ impl<'a> Canvas<'a> {
                 D2D1_BITMAP_INTERPOLATION_MODE_LINEAR,
                 None,
             );
+        }
+    }
+
+    /// Draw a premultiplied BGRA32 bitmap clipped to a rounded rectangle (use `radius = rect.w * 0.5` for a circle).
+    pub fn draw_bgra_rounded(
+        &mut self,
+        cache_key: u64,
+        rect: Rect,
+        radius: f32,
+        size: u32,
+        bgra: &[u8],
+    ) {
+        if size == 0 || bgra.len() < (size * size * 4) as usize {
+            return;
+        }
+        let rr = D2D1_ROUNDED_RECT {
+            rect: to_d2d_rect(rect),
+            radiusX: radius,
+            radiusY: radius,
+        };
+        let geom = unsafe { self.d2d.CreateRoundedRectangleGeometry(&rr).ok() };
+        let layer = unsafe { self.target.CreateLayer(None).ok() };
+        if let (Some(geom), Some(layer)) = (geom, layer) {
+            let mut params = D2D1_LAYER_PARAMETERS {
+                contentBounds: to_d2d_rect(rect),
+                geometricMask: std::mem::ManuallyDrop::new(Some(geom.into())),
+                maskAntialiasMode: D2D1_ANTIALIAS_MODE_PER_PRIMITIVE,
+                maskTransform: Matrix3x2::identity(),
+                opacity: 1.0,
+                opacityBrush: std::mem::ManuallyDrop::new(None),
+                layerOptions: D2D1_LAYER_OPTIONS_NONE,
+            };
+            unsafe {
+                self.target.PushLayer(&params, &layer);
+            }
+            self.draw_bgra_icon(cache_key, rect, size, bgra);
+            unsafe {
+                self.target.PopLayer();
+                std::mem::ManuallyDrop::drop(&mut params.geometricMask);
+            }
+        } else {
+            self.draw_bgra_icon(cache_key, rect, size, bgra);
         }
     }
 

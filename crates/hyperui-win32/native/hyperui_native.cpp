@@ -10,6 +10,7 @@
 #define WIN32_LEAN_AND_MEAN
 
 #include <windows.h>
+#include <objbase.h>
 #include <shellapi.h>
 #include <wincodec.h>
 #include <cstdint>
@@ -238,6 +239,100 @@ bool hyperui_sample_wallpaper_rgb(uint8_t* out_rgb, int grid_w, int grid_h) {
     if (decoder) decoder->Release();
     factory->Release();
     return success;
+}
+
+// Decode an encoded image buffer (PNG/JPEG/BMP/WebP) into a square premultiplied BGRA32 bitmap via WIC.
+bool hyperui_decode_image_bgra(const uint8_t* data, size_t len, int target_size, uint8_t* out_bgra) {
+    if (!data || len == 0 || !out_bgra || target_size <= 0) {
+        return false;
+    }
+
+    HGLOBAL hglobal = GlobalAlloc(GMEM_MOVEABLE, len);
+    if (!hglobal) {
+        return false;
+    }
+    void* mem = GlobalLock(hglobal);
+    if (!mem) {
+        GlobalFree(hglobal);
+        return false;
+    }
+    std::memcpy(mem, data, len);
+    GlobalUnlock(hglobal);
+
+    IStream* stream = nullptr;
+    if (FAILED(CreateStreamOnHGlobal(hglobal, TRUE, &stream)) || !stream) {
+        GlobalFree(hglobal);
+        return false;
+    }
+
+    IWICImagingFactory* factory = nullptr;
+    HRESULT hr = CoCreateInstance(
+        CLSID_WICImagingFactory,
+        nullptr,
+        CLSCTX_INPROC_SERVER,
+        IID_PPV_ARGS(&factory)
+    );
+    if (FAILED(hr) || !factory) {
+        stream->Release();
+        return false;
+    }
+
+    bool success = false;
+    IWICBitmapDecoder* decoder = nullptr;
+    IWICBitmapFrameDecode* frame = nullptr;
+    IWICBitmapScaler* scaler = nullptr;
+    IWICFormatConverter* converter = nullptr;
+
+    do {
+        if (FAILED(factory->CreateDecoderFromStream(
+                stream, nullptr, WICDecodeMetadataCacheOnDemand, &decoder))) {
+            break;
+        }
+        if (FAILED(decoder->GetFrame(0, &frame))) {
+            break;
+        }
+        if (FAILED(factory->CreateBitmapScaler(&scaler))) {
+            break;
+        }
+        if (FAILED(scaler->Initialize(
+                frame,
+                static_cast<UINT>(target_size),
+                static_cast<UINT>(target_size),
+                WICBitmapInterpolationModeFant))) {
+            break;
+        }
+        if (FAILED(factory->CreateFormatConverter(&converter))) {
+            break;
+        }
+        if (FAILED(converter->Initialize(
+                scaler,
+                GUID_WICPixelFormat32bppPBGRA,
+                WICBitmapDitherTypeNone,
+                nullptr,
+                0.0,
+                WICBitmapPaletteTypeCustom))) {
+            break;
+        }
+
+        const UINT stride = static_cast<UINT>(target_size) * 4;
+        const UINT buf_size = stride * static_cast<UINT>(target_size);
+        if (SUCCEEDED(converter->CopyPixels(nullptr, stride, buf_size, out_bgra))) {
+            success = true;
+        }
+    } while (false);
+
+    if (converter) converter->Release();
+    if (scaler) scaler->Release();
+    if (frame) frame->Release();
+    if (decoder) decoder->Release();
+    factory->Release();
+    stream->Release();
+    return success;
+}
+
+// Play the standard Windows notification chime asynchronously.
+void hyperui_play_notification_sound() {
+    MessageBeep(MB_ICONASTERISK);
 }
 
 } // extern "C"

@@ -1,5 +1,6 @@
 //! Original Windows 11 platform integration layer for HyperUI.
 
+pub mod appbar;
 pub mod apps;
 pub mod audio;
 pub mod clipboard;
