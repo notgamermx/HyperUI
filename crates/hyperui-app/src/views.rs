@@ -10,7 +10,7 @@ use windows::Win32::System::SystemInformation::GetLocalTime;
 use crate::calc;
 use crate::config::BarEdge;
 use crate::search;
-use crate::state::{ActiveOverlay, AppState, HitTarget, UiAction};
+use crate::state::{ActiveOverlay, AppState, HitTarget, SettingsTab, UiAction};
 
 pub const BAR_HEIGHT: f32 = 48.0;
 pub const BAR_MARGIN: f32 = 10.0;
@@ -25,7 +25,7 @@ pub fn active_overlay_height(overlay: ActiveOverlay) -> f32 {
         ActiveOverlay::Switcher => 260.0,
         ActiveOverlay::Clipboard => 320.0,
         ActiveOverlay::QuickSettings => 270.0,
-        ActiveOverlay::Settings => 340.0,
+        ActiveOverlay::Settings => 404.0,
     }
 }
 
@@ -63,8 +63,19 @@ fn render_bar(canvas: &mut Canvas<'_>, state: &mut AppState, width: f32, y: f32)
 
     // 1. Left Island: Start + Utility triggers + Running apps
     let left_x = BAR_MARGIN;
-    let max_apps = state.windows.len().min(5);
-    let left_w = (140.0 + (max_apps as f32) * 112.0).min(width * 0.38);
+    let max_apps = if state.config.show_apps_island {
+        state.windows.len().min(5)
+    } else {
+        0
+    };
+    let mut base_w = 52.0; // Start button + padding
+    if state.config.show_switcher_btn {
+        base_w += 42.0;
+    }
+    if state.config.show_clipboard_btn {
+        base_w += 44.0;
+    }
+    let left_w = (base_w + (max_apps as f32) * 110.0).min(width * 0.38);
     let left_rect = Rect::new(left_x, y, left_w, h);
     canvas.glass_island(
         left_rect,
@@ -104,60 +115,64 @@ fn render_bar(canvas: &mut Canvas<'_>, state: &mut AppState, width: f32, y: f32)
     cx += 42.0;
 
     // Switcher button
-    let sw_rect = Rect::new(cx, btn_y, 38.0, btn_h);
-    let sw_hov = push_hit(
-        state,
-        sw_rect,
-        UiAction::ToggleOverlay(ActiveOverlay::Switcher),
-    );
-    if state.overlay == ActiveOverlay::Switcher || sw_hov {
-        canvas.fill_rounded_rect(
+    if state.config.show_switcher_btn {
+        let sw_rect = Rect::new(cx, btn_y, 38.0, btn_h);
+        let sw_hov = push_hit(
+            state,
             sw_rect,
-            10.0,
-            if state.overlay == ActiveOverlay::Switcher {
-                p.surface_active
-            } else {
-                p.surface_hover
-            },
+            UiAction::ToggleOverlay(ActiveOverlay::Switcher),
         );
+        if state.overlay == ActiveOverlay::Switcher || sw_hov {
+            canvas.fill_rounded_rect(
+                sw_rect,
+                10.0,
+                if state.overlay == ActiveOverlay::Switcher {
+                    p.surface_active
+                } else {
+                    p.surface_hover
+                },
+            );
+        }
+        canvas.draw_text(
+            "Win",
+            sw_rect,
+            11.5,
+            FontWeight::Medium,
+            TextAlign::Center,
+            p.text_secondary,
+        );
+        cx += 42.0;
     }
-    canvas.draw_text(
-        "Win",
-        sw_rect,
-        11.5,
-        FontWeight::Medium,
-        TextAlign::Center,
-        p.text_secondary,
-    );
-    cx += 42.0;
 
     // Clipboard button
-    let clip_rect = Rect::new(cx, btn_y, 38.0, btn_h);
-    let clip_hov = push_hit(
-        state,
-        clip_rect,
-        UiAction::ToggleOverlay(ActiveOverlay::Clipboard),
-    );
-    if state.overlay == ActiveOverlay::Clipboard || clip_hov {
-        canvas.fill_rounded_rect(
+    if state.config.show_clipboard_btn {
+        let clip_rect = Rect::new(cx, btn_y, 38.0, btn_h);
+        let clip_hov = push_hit(
+            state,
             clip_rect,
-            10.0,
-            if state.overlay == ActiveOverlay::Clipboard {
-                p.surface_active
-            } else {
-                p.surface_hover
-            },
+            UiAction::ToggleOverlay(ActiveOverlay::Clipboard),
         );
+        if state.overlay == ActiveOverlay::Clipboard || clip_hov {
+            canvas.fill_rounded_rect(
+                clip_rect,
+                10.0,
+                if state.overlay == ActiveOverlay::Clipboard {
+                    p.surface_active
+                } else {
+                    p.surface_hover
+                },
+            );
+        }
+        canvas.draw_text(
+            "Clip",
+            clip_rect,
+            11.5,
+            FontWeight::Medium,
+            TextAlign::Center,
+            p.text_secondary,
+        );
+        cx += 44.0;
     }
-    canvas.draw_text(
-        "Clip",
-        clip_rect,
-        11.5,
-        FontWeight::Medium,
-        TextAlign::Center,
-        p.text_secondary,
-    );
-    cx += 44.0;
 
     // Running window pills
     let windows_snapshot: Vec<(isize, String, bool)> = state
@@ -364,24 +379,36 @@ fn render_bar(canvas: &mut Canvas<'_>, state: &mut AppState, width: f32, y: f32)
     rx += 36.0;
 
     // Clock & Date
-    let (time_str, date_str) = local_clock_strings();
-    let clock_w = (right_rect.right() - rx - 8.0).max(70.0);
-    canvas.draw_text(
-        &time_str,
-        Rect::new(rx, y + 6.0, clock_w, 18.0),
-        13.0,
-        FontWeight::SemiBold,
-        TextAlign::Right,
-        p.text_primary,
-    );
-    canvas.draw_text(
-        &date_str,
-        Rect::new(rx, y + 24.0, clock_w, 16.0),
-        10.5,
-        FontWeight::Regular,
-        TextAlign::Right,
-        p.text_muted,
-    );
+    let (time_str, date_str) =
+        local_clock_strings(state.config.clock_24h, state.config.show_seconds);
+    let clock_w = (right_rect.right() - rx - 8.0).max(74.0);
+    if state.config.show_clock_date {
+        canvas.draw_text(
+            &time_str,
+            Rect::new(rx, y + 6.0, clock_w, 18.0),
+            13.0,
+            FontWeight::SemiBold,
+            TextAlign::Right,
+            p.text_primary,
+        );
+        canvas.draw_text(
+            &date_str,
+            Rect::new(rx, y + 24.0, clock_w, 16.0),
+            10.5,
+            FontWeight::Regular,
+            TextAlign::Right,
+            p.text_muted,
+        );
+    } else {
+        canvas.draw_text(
+            &time_str,
+            Rect::new(rx, y, clock_w, h),
+            13.5,
+            FontWeight::SemiBold,
+            TextAlign::Right,
+            p.text_primary,
+        );
+    }
 }
 
 fn render_overlay(canvas: &mut Canvas<'_>, state: &mut AppState, width: f32, y: f32, h: f32) {
@@ -975,7 +1002,7 @@ fn render_settings_panel(
     h: f32,
 ) {
     let p = state.palette;
-    let w = 380.0f32.min(width - 24.0);
+    let w = 480.0f32.min(width - 24.0);
     let panel = Rect::new(width - BAR_MARGIN - w, y, w, h);
     canvas.glass_island(
         panel,
@@ -985,87 +1012,327 @@ fn render_settings_panel(
         p.border_highlight,
     );
 
+    // Header
     canvas.draw_text(
         "HyperUI Settings",
-        Rect::new(panel.x + 18.0, panel.y + 14.0, 220.0, 24.0),
+        Rect::new(panel.x + 18.0, panel.y + 12.0, 220.0, 24.0),
         15.0,
         FontWeight::SemiBold,
         TextAlign::Left,
         p.text_primary,
     );
+    canvas.draw_text(
+        concat!("v", env!("CARGO_PKG_VERSION")),
+        Rect::new(panel.right() - 80.0, panel.y + 14.0, 62.0, 20.0),
+        11.0,
+        FontWeight::Regular,
+        TextAlign::Right,
+        p.text_muted,
+    );
 
-    let rows: [(&str, String, UiAction); 6] = [
-        (
-            "Theme",
-            format!("{:?}", state.config.theme),
-            UiAction::CycleTheme,
-        ),
-        (
-            "Surface Style",
-            format!("{:?}", state.config.surface),
-            UiAction::ToggleSurfaceStyle,
-        ),
-        (
-            "Bar Position",
-            format!("{:?}", state.config.bar_edge),
-            UiAction::ToggleBarEdge,
-        ),
-        (
-            "Auto-hide Bar",
-            if state.config.auto_hide { "On" } else { "Off" }.to_string(),
-            UiAction::ToggleAutoHide,
-        ),
-        (
-            "System Telemetry",
-            if state.config.show_telemetry {
-                "On"
-            } else {
-                "Off"
-            }
-            .to_string(),
-            UiAction::ToggleTelemetry,
-        ),
-        (
-            "Central Morphing Pill",
-            if state.config.show_media_pill {
-                "On"
-            } else {
-                "Off"
-            }
-            .to_string(),
-            UiAction::ToggleMediaPill,
-        ),
-    ];
-
-    let mut cy = panel.y + 48.0;
-    for (label, value, action) in rows {
-        let row = Rect::new(panel.x + 16.0, cy, w - 32.0, 34.0);
-        let hov = push_hit(state, row, action);
-        canvas.fill_rounded_rect(row, 10.0, if hov { p.surface_hover } else { p.surface_bg });
-        canvas.draw_text(
-            label,
-            Rect::new(row.x + 12.0, row.y, row.w * 0.65, row.h),
-            12.5,
-            FontWeight::Medium,
-            TextAlign::Left,
-            p.text_primary,
+    // Segmented Tab Bar
+    let tab_bar = Rect::new(panel.x + 16.0, panel.y + 42.0, w - 32.0, 32.0);
+    canvas.fill_rounded_rect(tab_bar, 10.0, p.surface_bg);
+    let tab_w = (tab_bar.w - 8.0) / (SettingsTab::ALL.len() as f32);
+    for (idx, tab) in SettingsTab::ALL.iter().copied().enumerate() {
+        let tr = Rect::new(
+            tab_bar.x + 4.0 + (idx as f32) * tab_w,
+            tab_bar.y + 3.0,
+            tab_w,
+            tab_bar.h - 6.0,
         );
+        let active = state.settings_tab == tab;
+        let hov = push_hit(state, tr, UiAction::SelectSettingsTab(tab));
+        if active {
+            canvas.fill_rounded_rect(tr, 8.0, p.surface_active);
+            canvas.stroke_rounded_rect(tr, 8.0, 1.0, p.accent.with_alpha(0.6));
+        } else if hov {
+            canvas.fill_rounded_rect(tr, 8.0, p.surface_hover);
+        }
         canvas.draw_text(
-            &value,
-            Rect::new(row.x + row.w * 0.65, row.y, row.w * 0.35 - 12.0, row.h),
+            tab.label(),
+            tr,
             12.0,
-            FontWeight::SemiBold,
-            TextAlign::Right,
-            p.accent,
+            if active {
+                FontWeight::SemiBold
+            } else {
+                FontWeight::Medium
+            },
+            TextAlign::Center,
+            if active {
+                p.text_primary
+            } else {
+                p.text_secondary
+            },
         );
-        cy += 40.0;
     }
 
-    let bw = (w - 44.0) * 0.5;
+    // Tab Body
+    let content_x = panel.x + 16.0;
+    let content_w = w - 32.0;
+    let mut cy = tab_bar.bottom() + 12.0;
+
+    match state.settings_tab {
+        SettingsTab::General => {
+            draw_setting_row(
+                canvas,
+                state,
+                Rect::new(content_x, cy, content_w, 34.0),
+                "Bar Position",
+                match state.config.bar_edge {
+                    BarEdge::Bottom => "Bottom",
+                    BarEdge::Top => "Top",
+                },
+                UiAction::ToggleBarEdge,
+            );
+            cy += 40.0;
+            draw_setting_row(
+                canvas,
+                state,
+                Rect::new(content_x, cy, content_w, 34.0),
+                "Auto-hide Bar",
+                if state.config.auto_hide { "On" } else { "Off" },
+                UiAction::ToggleAutoHide,
+            );
+            cy += 40.0;
+            draw_setting_row(
+                canvas,
+                state,
+                Rect::new(content_x, cy, content_w, 34.0),
+                "Clock Format",
+                if state.config.clock_24h {
+                    "24-Hour"
+                } else {
+                    "12-Hour"
+                },
+                UiAction::ToggleClock24h,
+            );
+            cy += 40.0;
+            draw_setting_row(
+                canvas,
+                state,
+                Rect::new(content_x, cy, content_w, 34.0),
+                "Show Seconds in Clock",
+                if state.config.show_seconds {
+                    "On"
+                } else {
+                    "Off"
+                },
+                UiAction::ToggleShowSeconds,
+            );
+            cy += 40.0;
+            let focus_val = format!("{} min", state.config.focus_minutes);
+            draw_stepper_row(
+                canvas,
+                state,
+                Rect::new(content_x, cy, content_w, 34.0),
+                "Focus Timer Default",
+                &focus_val,
+                UiAction::AdjustFocusMinutes(-5),
+                UiAction::AdjustFocusMinutes(5),
+            );
+            cy += 40.0;
+            draw_setting_row(
+                canvas,
+                state,
+                Rect::new(content_x, cy, content_w, 34.0),
+                "Start with Windows",
+                if state.config.launch_on_startup {
+                    "Enabled"
+                } else {
+                    "Off"
+                },
+                UiAction::ToggleLaunchOnStartup,
+            );
+        }
+        SettingsTab::Appearance => {
+            let theme_lbl = match state.config.theme {
+                ThemeMode::Auto => "Auto (System)",
+                ThemeMode::Dark => "Dark",
+                ThemeMode::Light => "Light",
+            };
+            draw_setting_row(
+                canvas,
+                state,
+                Rect::new(content_x, cy, content_w, 34.0),
+                "Theme Mode",
+                theme_lbl,
+                UiAction::CycleTheme,
+            );
+            cy += 40.0;
+            let surf_lbl = match state.config.surface {
+                SurfaceStyle::Glass => "Acrylic Glass",
+                SurfaceStyle::Tonal => "Mica Tonal",
+            };
+            draw_setting_row(
+                canvas,
+                state,
+                Rect::new(content_x, cy, content_w, 34.0),
+                "Surface Material",
+                surf_lbl,
+                UiAction::ToggleSurfaceStyle,
+            );
+            cy += 40.0;
+            let acc_row = Rect::new(content_x, cy, content_w, 34.0);
+            let acc_hov = push_hit(state, acc_row, UiAction::CycleAccentPreset);
+            canvas.fill_rounded_rect(
+                acc_row,
+                10.0,
+                if acc_hov {
+                    p.surface_hover
+                } else {
+                    p.surface_bg
+                },
+            );
+            canvas.draw_text(
+                "Accent Color",
+                Rect::new(acc_row.x + 12.0, acc_row.y, acc_row.w * 0.55, acc_row.h),
+                12.5,
+                FontWeight::Medium,
+                TextAlign::Left,
+                p.text_primary,
+            );
+            canvas.fill_circle(
+                Point::new(acc_row.right() - 104.0, acc_row.center().y),
+                6.0,
+                state.config.accent_preset.color(),
+            );
+            canvas.draw_text(
+                state.config.accent_preset.label(),
+                Rect::new(acc_row.right() - 92.0, acc_row.y, 80.0, acc_row.h),
+                12.0,
+                FontWeight::SemiBold,
+                TextAlign::Right,
+                p.accent,
+            );
+            cy += 40.0;
+            let op_val = format!("{}%", state.config.glass_opacity);
+            draw_stepper_row(
+                canvas,
+                state,
+                Rect::new(content_x, cy, content_w, 34.0),
+                "Glass Opacity",
+                &op_val,
+                UiAction::AdjustGlassOpacity(-10),
+                UiAction::AdjustGlassOpacity(10),
+            );
+            cy += 44.0;
+            canvas.progress_bar(
+                Rect::new(content_x + 4.0, cy, content_w - 8.0, 8.0),
+                (state.config.glass_opacity.saturating_sub(50) as f32) / 50.0,
+                p.surface_bg,
+                p.accent,
+            );
+        }
+        SettingsTab::Islands => {
+            let items: [(&str, bool, UiAction); 6] = [
+                (
+                    "Running Apps Dock",
+                    state.config.show_apps_island,
+                    UiAction::ToggleAppsIsland,
+                ),
+                (
+                    "Window Switcher Button",
+                    state.config.show_switcher_btn,
+                    UiAction::ToggleSwitcherBtn,
+                ),
+                (
+                    "Clipboard History Button",
+                    state.config.show_clipboard_btn,
+                    UiAction::ToggleClipboardBtn,
+                ),
+                (
+                    "Central Morphing Pill",
+                    state.config.show_media_pill,
+                    UiAction::ToggleMediaPill,
+                ),
+                (
+                    "System Telemetry (CPU/RAM/Net)",
+                    state.config.show_telemetry,
+                    UiAction::ToggleTelemetry,
+                ),
+                (
+                    "Date Under Clock",
+                    state.config.show_clock_date,
+                    UiAction::ToggleClockDate,
+                ),
+            ];
+            for (label, enabled, action) in items {
+                draw_setting_row(
+                    canvas,
+                    state,
+                    Rect::new(content_x, cy, content_w, 34.0),
+                    label,
+                    if enabled { "On" } else { "Off" },
+                    action,
+                );
+                cy += 40.0;
+            }
+        }
+        SettingsTab::Shortcuts => {
+            let hk_status = if state.trial_mode {
+                "Paused (--try)"
+            } else if state.config.hotkeys_enabled {
+                "Enabled"
+            } else {
+                "Disabled"
+            };
+            draw_setting_row(
+                canvas,
+                state,
+                Rect::new(content_x, cy, content_w, 34.0),
+                "Global Keyboard Shortcuts",
+                hk_status,
+                UiAction::ToggleHotkeys,
+            );
+            cy += 44.0;
+
+            let shortcuts = [
+                ("Start & Instant Search", "Alt + Space"),
+                ("Clipboard History", "Ctrl + Shift + V"),
+                ("Live Window Switcher", "Ctrl + Shift + Tab"),
+                ("Close Active Overlay", "Esc"),
+                ("Cycle Switcher Windows", "Tab / Enter"),
+            ];
+            for (desc, keys) in shortcuts {
+                let row = Rect::new(content_x, cy, content_w, 32.0);
+                canvas.fill_rounded_rect(row, 9.0, p.surface_bg);
+                canvas.draw_text(
+                    desc,
+                    Rect::new(row.x + 12.0, row.y, row.w * 0.6, row.h),
+                    12.0,
+                    FontWeight::Regular,
+                    TextAlign::Left,
+                    p.text_secondary,
+                );
+                canvas.draw_mono_text(
+                    keys,
+                    Rect::new(row.x + row.w * 0.6, row.y, row.w * 0.4 - 12.0, row.h),
+                    11.5,
+                    FontWeight::SemiBold,
+                    TextAlign::Right,
+                    p.accent,
+                );
+                cy += 37.0;
+            }
+        }
+    }
+
+    // Footer buttons
+    let bw = (content_w - 16.0) / 3.0;
+    let fy = panel.bottom() - 44.0;
     draw_button(
         canvas,
         state,
-        Rect::new(panel.x + 16.0, panel.bottom() - 44.0, bw, 30.0),
+        Rect::new(content_x, fy, bw, 30.0),
+        "Reset Defaults",
+        UiAction::ResetDefaults,
+        false,
+    );
+    draw_button(
+        canvas,
+        state,
+        Rect::new(content_x + bw + 8.0, fy, bw, 30.0),
         "Restore Taskbar",
         UiAction::RestoreTaskbar,
         false,
@@ -1073,11 +1340,79 @@ fn render_settings_panel(
     draw_button(
         canvas,
         state,
-        Rect::new(panel.x + 28.0 + bw, panel.bottom() - 44.0, bw, 30.0),
+        Rect::new(content_x + (bw + 8.0) * 2.0, fy, bw, 30.0),
         "Quit HyperUI",
         UiAction::QuitApp,
         false,
     );
+}
+
+fn draw_setting_row(
+    canvas: &mut Canvas<'_>,
+    state: &mut AppState,
+    row: Rect,
+    label: &str,
+    value: &str,
+    action: UiAction,
+) {
+    let p = state.palette;
+    let hov = push_hit(state, row, action);
+    canvas.fill_rounded_rect(row, 10.0, if hov { p.surface_hover } else { p.surface_bg });
+    canvas.draw_text(
+        label,
+        Rect::new(row.x + 12.0, row.y, row.w * 0.64, row.h),
+        12.5,
+        FontWeight::Medium,
+        TextAlign::Left,
+        p.text_primary,
+    );
+    canvas.draw_text(
+        value,
+        Rect::new(row.x + row.w * 0.64, row.y, row.w * 0.36 - 12.0, row.h),
+        12.0,
+        FontWeight::SemiBold,
+        TextAlign::Right,
+        p.accent,
+    );
+}
+
+fn draw_stepper_row(
+    canvas: &mut Canvas<'_>,
+    state: &mut AppState,
+    row: Rect,
+    label: &str,
+    value: &str,
+    dec: UiAction,
+    inc: UiAction,
+) {
+    let p = state.palette;
+    canvas.fill_rounded_rect(row, 10.0, p.surface_bg);
+    canvas.draw_text(
+        label,
+        Rect::new(row.x + 12.0, row.y, row.w * 0.54, row.h),
+        12.5,
+        FontWeight::Medium,
+        TextAlign::Left,
+        p.text_primary,
+    );
+
+    let btn_w = 28.0;
+    let btn_h = row.h - 8.0;
+    let btn_y = row.y + 4.0;
+    let inc_r = Rect::new(row.right() - btn_w - 6.0, btn_y, btn_w, btn_h);
+    let val_r = Rect::new(inc_r.x - 62.0, row.y, 58.0, row.h);
+    let dec_r = Rect::new(val_r.x - btn_w - 4.0, btn_y, btn_w, btn_h);
+
+    draw_button(canvas, state, dec_r, "-", dec, false);
+    canvas.draw_mono_text(
+        value,
+        val_r,
+        12.0,
+        FontWeight::SemiBold,
+        TextAlign::Center,
+        p.accent,
+    );
+    draw_button(canvas, state, inc_r, "+", inc, false);
 }
 
 fn draw_button(
@@ -1116,9 +1451,26 @@ fn draw_button(
     );
 }
 
-fn local_clock_strings() -> (String, String) {
+fn local_clock_strings(use_24h: bool, show_seconds: bool) -> (String, String) {
     let st = unsafe { GetLocalTime() };
-    let time = format!("{:02}:{:02}", st.wHour, st.wMinute);
+    let time = if use_24h {
+        if show_seconds {
+            format!("{:02}:{:02}:{:02}", st.wHour, st.wMinute, st.wSecond)
+        } else {
+            format!("{:02}:{:02}", st.wHour, st.wMinute)
+        }
+    } else {
+        let suffix = if st.wHour >= 12 { "PM" } else { "AM" };
+        let hour12 = match st.wHour % 12 {
+            0 => 12,
+            h => h,
+        };
+        if show_seconds {
+            format!("{}:{:02}:{:02} {}", hour12, st.wMinute, st.wSecond, suffix)
+        } else {
+            format!("{}:{:02} {}", hour12, st.wMinute, suffix)
+        }
+    };
     let months = [
         "Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec",
     ];

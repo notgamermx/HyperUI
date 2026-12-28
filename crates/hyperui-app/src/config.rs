@@ -2,7 +2,7 @@
 
 use std::path::PathBuf;
 
-use hyperui_theme::{SurfaceStyle, ThemeMode};
+use hyperui_theme::{Rgba, SurfaceStyle, ThemeMode};
 use serde::{Deserialize, Serialize};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
@@ -10,6 +10,52 @@ use serde::{Deserialize, Serialize};
 pub enum BarEdge {
     Top,
     Bottom,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum AccentPreset {
+    Blue,
+    Violet,
+    Emerald,
+    Amber,
+    Rose,
+    Cyan,
+}
+
+impl AccentPreset {
+    pub fn next(self) -> Self {
+        match self {
+            Self::Blue => Self::Violet,
+            Self::Violet => Self::Emerald,
+            Self::Emerald => Self::Amber,
+            Self::Amber => Self::Rose,
+            Self::Rose => Self::Cyan,
+            Self::Cyan => Self::Blue,
+        }
+    }
+
+    pub fn label(self) -> &'static str {
+        match self {
+            Self::Blue => "Ocean Blue",
+            Self::Violet => "Royal Violet",
+            Self::Emerald => "Emerald",
+            Self::Amber => "Warm Amber",
+            Self::Rose => "Coral Rose",
+            Self::Cyan => "Electric Cyan",
+        }
+    }
+
+    pub fn color(self) -> Rgba {
+        match self {
+            Self::Blue => Rgba::from_hex(0x5B9BFF),
+            Self::Violet => Rgba::from_hex(0xA78BFA),
+            Self::Emerald => Rgba::from_hex(0x34D399),
+            Self::Amber => Rgba::from_hex(0xFBBF24),
+            Self::Rose => Rgba::from_hex(0xFB7185),
+            Self::Cyan => Rgba::from_hex(0x22D3EE),
+        }
+    }
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -21,13 +67,32 @@ pub struct TodoItem {
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(default)]
 pub struct AppConfig {
-    pub theme: ThemeMode,
-    pub surface: SurfaceStyle,
+    // General
     pub bar_edge: BarEdge,
     pub auto_hide: bool,
-    pub show_telemetry: bool,
-    pub show_media_pill: bool,
+    pub clock_24h: bool,
+    pub show_seconds: bool,
     pub focus_minutes: u32,
+    pub launch_on_startup: bool,
+
+    // Appearance
+    pub theme: ThemeMode,
+    pub surface: SurfaceStyle,
+    pub accent_preset: AccentPreset,
+    pub glass_opacity: u8,
+
+    // Islands
+    pub show_apps_island: bool,
+    pub show_switcher_btn: bool,
+    pub show_clipboard_btn: bool,
+    pub show_media_pill: bool,
+    pub show_telemetry: bool,
+    pub show_clock_date: bool,
+
+    // Shortcuts
+    pub hotkeys_enabled: bool,
+
+    // User data
     pub todos: Vec<TodoItem>,
     pub stash: Vec<String>,
 }
@@ -35,13 +100,23 @@ pub struct AppConfig {
 impl Default for AppConfig {
     fn default() -> Self {
         Self {
-            theme: ThemeMode::Auto,
-            surface: SurfaceStyle::Glass,
             bar_edge: BarEdge::Bottom,
             auto_hide: false,
-            show_telemetry: true,
-            show_media_pill: true,
+            clock_24h: true,
+            show_seconds: false,
             focus_minutes: 25,
+            launch_on_startup: false,
+            theme: ThemeMode::Auto,
+            surface: SurfaceStyle::Glass,
+            accent_preset: AccentPreset::Blue,
+            glass_opacity: 80,
+            show_apps_island: true,
+            show_switcher_btn: true,
+            show_clipboard_btn: true,
+            show_media_pill: true,
+            show_telemetry: true,
+            show_clock_date: true,
+            hotkeys_enabled: true,
             todos: vec![
                 TodoItem {
                     text: "Try clicking the central pill to open Home".to_string(),
@@ -96,6 +171,19 @@ mod tests {
         assert_eq!(decoded.theme, cfg.theme);
         assert_eq!(decoded.surface, cfg.surface);
         assert_eq!(decoded.bar_edge, cfg.bar_edge);
+        assert_eq!(decoded.accent_preset, AccentPreset::Blue);
+        assert_eq!(decoded.glass_opacity, 80);
         assert_eq!(decoded.focus_minutes, 25);
+        assert!(decoded.hotkeys_enabled);
+    }
+
+    #[test]
+    fn accent_preset_cycles_full_loop() {
+        let start = AccentPreset::Blue;
+        let mut cur = start;
+        for _ in 0..6 {
+            cur = cur.next();
+        }
+        assert_eq!(cur, start);
     }
 }

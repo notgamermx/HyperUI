@@ -4,6 +4,7 @@ pub mod apps;
 pub mod audio;
 pub mod clipboard;
 pub mod media;
+pub mod startup;
 pub mod taskbar;
 pub mod telemetry;
 pub mod tray;

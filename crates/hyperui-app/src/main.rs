@@ -149,27 +149,8 @@ fn run_shell(trial_mode: bool) -> windows::core::Result<()> {
     apply_glass_backdrop(hwnd, backdrop, state.palette.is_dark, true);
 
     hyperui_win32::clipboard::register_listener(hwnd);
-    if !trial_mode {
-        unsafe {
-            let _ = RegisterHotKey(
-                hwnd,
-                HOTKEY_START,
-                HOT_KEY_MODIFIERS(MOD_ALT.0),
-                VK_SPACE.0 as u32,
-            );
-            let _ = RegisterHotKey(
-                hwnd,
-                HOTKEY_CLIPBOARD,
-                HOT_KEY_MODIFIERS(MOD_CONTROL.0 | MOD_SHIFT.0),
-                b'V' as u32,
-            );
-            let _ = RegisterHotKey(
-                hwnd,
-                HOTKEY_SWITCHER,
-                HOT_KEY_MODIFIERS(MOD_CONTROL.0 | MOD_SHIFT.0),
-                VK_TAB.0 as u32,
-            );
-        }
+    if !trial_mode && state.config.hotkeys_enabled {
+        sync_hotkeys(hwnd, true);
     }
 
     let renderer = SurfaceRenderer::new()?;
@@ -216,9 +197,7 @@ fn run_shell(trial_mode: bool) -> windows::core::Result<()> {
         let _ = KillTimer(hwnd, TIMER_POLL_ID);
         hyperui_win32::clipboard::unregister_listener(hwnd);
         if !trial_mode {
-            let _ = UnregisterHotKey(hwnd, HOTKEY_START);
-            let _ = UnregisterHotKey(hwnd, HOTKEY_CLIPBOARD);
-            let _ = UnregisterHotKey(hwnd, HOTKEY_SWITCHER);
+            sync_hotkeys(hwnd, false);
         }
     }
 
@@ -226,6 +205,35 @@ fn run_shell(trial_mode: bool) -> windows::core::Result<()> {
         *slot.borrow_mut() = None;
     });
     Ok(())
+}
+
+fn sync_hotkeys(hwnd: HWND, enable: bool) {
+    unsafe {
+        if enable {
+            let _ = RegisterHotKey(
+                hwnd,
+                HOTKEY_START,
+                HOT_KEY_MODIFIERS(MOD_ALT.0),
+                VK_SPACE.0 as u32,
+            );
+            let _ = RegisterHotKey(
+                hwnd,
+                HOTKEY_CLIPBOARD,
+                HOT_KEY_MODIFIERS(MOD_CONTROL.0 | MOD_SHIFT.0),
+                b'V' as u32,
+            );
+            let _ = RegisterHotKey(
+                hwnd,
+                HOTKEY_SWITCHER,
+                HOT_KEY_MODIFIERS(MOD_CONTROL.0 | MOD_SHIFT.0),
+                VK_TAB.0 as u32,
+            );
+        } else {
+            let _ = UnregisterHotKey(hwnd, HOTKEY_START);
+            let _ = UnregisterHotKey(hwnd, HOTKEY_CLIPBOARD);
+            let _ = UnregisterHotKey(hwnd, HOTKEY_SWITCHER);
+        }
+    }
 }
 
 fn reposition_host_window() {
@@ -326,6 +334,7 @@ unsafe extern "system" fn wnd_proc(
                     let prev_edge = rt.state.config.bar_edge;
                     let prev_dark = rt.state.palette.is_dark;
                     let prev_surf = rt.state.config.surface;
+                    let prev_hotkeys = rt.state.config.hotkeys_enabled;
 
                     if let Some(hit) = rt
                         .state
@@ -340,6 +349,9 @@ unsafe extern "system" fn wnd_proc(
 
                     if rt.state.overlay != prev_overlay || rt.state.config.bar_edge != prev_edge {
                         needs_resize = true;
+                    }
+                    if !rt.state.trial_mode && rt.state.config.hotkeys_enabled != prev_hotkeys {
+                        sync_hotkeys(hwnd, rt.state.config.hotkeys_enabled);
                     }
                     if rt.state.palette.is_dark != prev_dark || rt.state.config.surface != prev_surf
                     {

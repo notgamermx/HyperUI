@@ -23,24 +23,63 @@ pub enum ActiveOverlay {
     Settings,
 }
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum SettingsTab {
+    General,
+    Appearance,
+    Islands,
+    Shortcuts,
+}
+
+impl SettingsTab {
+    pub const ALL: [Self; 4] = [
+        Self::General,
+        Self::Appearance,
+        Self::Islands,
+        Self::Shortcuts,
+    ];
+
+    pub fn label(self) -> &'static str {
+        match self {
+            Self::General => "General",
+            Self::Appearance => "Appearance",
+            Self::Islands => "Islands",
+            Self::Shortcuts => "Shortcuts",
+        }
+    }
+}
+
 #[derive(Debug, Clone)]
 pub enum UiAction {
     ToggleOverlay(ActiveOverlay),
+    SelectSettingsTab(SettingsTab),
     ActivateWindow(isize),
     LaunchApp(usize),
     CopyClipboardItem(usize),
     Media(MediaCommand),
     ToggleFocusTimer,
     ResetFocusTimer,
+    AdjustFocusMinutes(i32),
     ToggleTodo(usize),
     SetVolume(u8),
     ToggleMute,
     CycleTheme,
     ToggleSurfaceStyle,
+    CycleAccentPreset,
+    AdjustGlassOpacity(i8),
     ToggleBarEdge,
     ToggleAutoHide,
+    ToggleClock24h,
+    ToggleShowSeconds,
+    ToggleLaunchOnStartup,
+    ToggleAppsIsland,
+    ToggleSwitcherBtn,
+    ToggleClipboardBtn,
     ToggleTelemetry,
     ToggleMediaPill,
+    ToggleClockDate,
+    ToggleHotkeys,
+    ResetDefaults,
     LockWorkstation,
     RestoreTaskbar,
     QuitApp,
@@ -59,6 +98,7 @@ pub struct AppState {
     pub system_dark: bool,
 
     pub overlay: ActiveOverlay,
+    pub settings_tab: SettingsTab,
     pub overlay_anim: Spring,
     pub pill_expand: Spring,
 
@@ -83,9 +123,10 @@ pub struct AppState {
 
 impl AppState {
     pub fn new(trial_mode: bool) -> Self {
-        let config = AppConfig::load();
+        let mut config = AppConfig::load();
+        config.launch_on_startup = hyperui_win32::startup::is_startup_enabled();
         let system_dark = hyperui_win32::audio::system_prefers_dark();
-        let palette = ThemePalette::build(config.theme, config.surface, system_dark, None);
+        let palette = build_palette(&config, system_dark);
         let focus_secs = config.focus_minutes.max(1) * 60;
 
         Self {
@@ -94,6 +135,7 @@ impl AppState {
             palette,
             system_dark,
             overlay: ActiveOverlay::None,
+            settings_tab: SettingsTab::General,
             overlay_anim: Spring::new(0.0, SpringConfig::pill()),
             pill_expand: Spring::new(0.0, SpringConfig::pill()),
             windows: Vec::new(),
@@ -115,12 +157,7 @@ impl AppState {
 
     pub fn refresh_palette(&mut self) {
         self.system_dark = hyperui_win32::audio::system_prefers_dark();
-        self.palette = ThemePalette::build(
-            self.config.theme,
-            self.config.surface,
-            self.system_dark,
-            None,
-        );
+        self.palette = build_palette(&self.config, self.system_dark);
     }
 
     pub fn set_overlay(&mut self, next: ActiveOverlay) {
@@ -177,6 +214,9 @@ impl AppState {
     pub fn handle_action(&mut self, action: UiAction) {
         match action {
             UiAction::ToggleOverlay(ov) => self.set_overlay(ov),
+            UiAction::SelectSettingsTab(tab) => {
+                self.settings_tab = tab;
+            }
             UiAction::ActivateWindow(hwnd) => {
                 hyperui_win32::windows::activate_window(hwnd);
                 self.set_overlay(ActiveOverlay::None);
@@ -203,6 +243,14 @@ impl AppState {
             UiAction::ResetFocusTimer => {
                 self.focus_running = false;
                 self.focus_remaining_secs = self.config.focus_minutes.max(1) * 60;
+            }
+            UiAction::AdjustFocusMinutes(delta) => {
+                let next = (self.config.focus_minutes as i32 + delta).clamp(5, 90) as u32;
+                self.config.focus_minutes = next;
+                if !self.focus_running {
+                    self.focus_remaining_secs = next * 60;
+                }
+                self.config.save();
             }
             UiAction::ToggleTodo(idx) => {
                 if let Some(t) = self.config.todos.get_mut(idx) {
@@ -235,6 +283,17 @@ impl AppState {
                 self.refresh_palette();
                 self.config.save();
             }
+            UiAction::CycleAccentPreset => {
+                self.config.accent_preset = self.config.accent_preset.next();
+                self.refresh_palette();
+                self.config.save();
+            }
+            UiAction::AdjustGlassOpacity(delta) => {
+                let next = (self.config.glass_opacity as i16 + delta as i16).clamp(50, 100) as u8;
+                self.config.glass_opacity = next;
+                self.refresh_palette();
+                self.config.save();
+            }
             UiAction::ToggleBarEdge => {
                 self.config.bar_edge = match self.config.bar_edge {
                     BarEdge::Bottom => BarEdge::Top,
@@ -246,12 +305,63 @@ impl AppState {
                 self.config.auto_hide = !self.config.auto_hide;
                 self.config.save();
             }
+            UiAction::ToggleClock24h => {
+                self.config.clock_24h = !self.config.clock_24h;
+                self.config.save();
+            }
+            UiAction::ToggleShowSeconds => {
+                self.config.show_seconds = !self.config.show_seconds;
+                self.config.save();
+            }
+            UiAction::ToggleLaunchOnStartup => {
+                let target = !self.config.launch_on_startup;
+                if hyperui_win32::startup::set_startup_enabled(target) {
+                    self.config.launch_on_startup = target;
+                    self.config.save();
+                }
+            }
+            UiAction::ToggleAppsIsland => {
+                self.config.show_apps_island = !self.config.show_apps_island;
+                self.config.save();
+            }
+            UiAction::ToggleSwitcherBtn => {
+                self.config.show_switcher_btn = !self.config.show_switcher_btn;
+                self.config.save();
+            }
+            UiAction::ToggleClipboardBtn => {
+                self.config.show_clipboard_btn = !self.config.show_clipboard_btn;
+                self.config.save();
+            }
             UiAction::ToggleTelemetry => {
                 self.config.show_telemetry = !self.config.show_telemetry;
                 self.config.save();
             }
             UiAction::ToggleMediaPill => {
                 self.config.show_media_pill = !self.config.show_media_pill;
+                self.config.save();
+            }
+            UiAction::ToggleClockDate => {
+                self.config.show_clock_date = !self.config.show_clock_date;
+                self.config.save();
+            }
+            UiAction::ToggleHotkeys => {
+                self.config.hotkeys_enabled = !self.config.hotkeys_enabled;
+                self.config.save();
+            }
+            UiAction::ResetDefaults => {
+                let todos = self.config.todos.clone();
+                let stash = self.config.stash.clone();
+                let startup = self.config.launch_on_startup;
+                self.config = AppConfig {
+                    todos,
+                    stash,
+                    launch_on_startup: startup,
+                    ..AppConfig::default()
+                };
+                if !self.focus_running {
+                    self.focus_remaining_secs = self.config.focus_minutes * 60;
+                }
+                self.refresh_palette();
                 self.config.save();
             }
             UiAction::LockWorkstation => {
@@ -266,4 +376,19 @@ impl AppState {
             }
         }
     }
+}
+
+fn build_palette(config: &AppConfig, system_dark: bool) -> ThemePalette {
+    let mut palette = ThemePalette::build(
+        config.theme,
+        config.surface,
+        system_dark,
+        Some(config.accent_preset.color()),
+    );
+    let alpha = (config.glass_opacity.clamp(50, 100) as f32) / 100.0;
+    palette.surface_bg = palette.surface_bg.with_alpha(alpha);
+    palette.surface_elevated = palette
+        .surface_elevated
+        .with_alpha((alpha + 0.12).min(0.98));
+    palette
 }
