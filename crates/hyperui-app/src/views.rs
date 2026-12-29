@@ -1091,18 +1091,17 @@ fn draw_round_toggle(
     let hit = Rect::new(c.x - r - 6.0, c.y - r, r * 2.0 + 12.0, r * 2.0 + 22.0);
     let hov = push_hit(state, hit, action);
     let rect = Rect::new(c.x - r, c.y - r, r * 2.0, r * 2.0);
-    let glyph_bg;
-    if active {
+    let glyph_bg = if active {
         canvas.fill_circle(c, r + 4.0, p.accent.with_alpha(0.18));
         let top = p.accent.mix(Rgba::WHITE, 0.30);
         let bot = p.accent.mix(Rgba::BLACK, 0.10);
         canvas.fill_rounded_vgradient(rect, r, top, bot);
         canvas.stroke_circle(c, r - 0.5, 1.0, Rgba::WHITE.with_alpha(0.45));
-        glyph_bg = p.accent.mix(Rgba::WHITE, 0.15);
+        p.accent.mix(Rgba::WHITE, 0.15)
     } else {
         draw_card(canvas, &p, rect, r, hov);
-        glyph_bg = panel_glass_bg(&p).mix(Rgba::WHITE, 0.08).with_alpha(1.0);
-    }
+        panel_glass_bg(&p).mix(Rgba::WHITE, 0.08).with_alpha(1.0)
+    };
     let fg = if active { Rgba::WHITE } else { p.text_primary };
     draw_glyph(
         canvas,

@@ -105,7 +105,6 @@ pub enum UiAction {
     CopyClipboardItem(usize),
     Media(MediaCommand),
     ToggleFocusTimer,
-    ResetFocusTimer,
     DismissFocusAlert,
     AdjustFocusMinutes(i32),
     SetFocusMinutes(u32),
@@ -685,7 +684,7 @@ impl AppState {
             self.brightness_percent = Some(bri.clamp(55.0, 88.0).round() as u8);
             self.audio.volume_percent = vol.clamp(42.0, 78.0).round() as u8;
             self.audio.muted = false;
-        } else if t >= 8.5 && t < 8.7 {
+        } else if (8.5..8.7).contains(&t) {
             self.brightness_percent = Some(72);
             self.audio.volume_percent = 65;
         }
@@ -877,11 +876,6 @@ impl AppState {
                 }
                 self.focus_running = !self.focus_running;
                 self.last_timer_tick = Instant::now();
-            }
-            UiAction::ResetFocusTimer => {
-                self.focus_running = false;
-                self.focus_alert_until = None;
-                self.focus_remaining_secs = self.config.focus_minutes.max(1) * 60;
             }
             UiAction::DismissFocusAlert => {
                 self.focus_alert_until = None;
