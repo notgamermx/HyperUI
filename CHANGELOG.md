@@ -1,5 +1,10 @@
 # Changelog
 
+## 0.1.7 — Consistent HyperUI App Icon Across All Window Classes
+
+- **Removed `IDI_APPLICATION` fallback**: Eliminated the generic Windows default icon fallback so HyperUI consistently displays its embedded custom icon.
+- **Unified window class & tray icons**: Applied the HyperUI application icon across the main shell host window, AppBar window, and system tray.
+
 ## 0.1.6 — Non-Blocking MTA Background Poller Hotfix
 
 - **Fixed "Not Responding" startup & runtime freeze**: Moved all WinRT (`Windows.Devices.Radios`, GSMTC media info & album art) and WMI brightness queries off the STA UI thread onto a dedicated COM Multithreaded Apartment (`COINIT_MULTITHREADED`) background worker thread, eliminating the WinRT STA `.get()` deadlock.
