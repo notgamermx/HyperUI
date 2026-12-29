@@ -49,8 +49,10 @@ use windows::Win32::UI::WindowsAndMessaging::{
 };
 
 use crate::config::BarEdge;
-use crate::state::{ActiveOverlay, AppState, DashboardTab, UiAction};
-use crate::views::{active_overlay_height, render_ui, BAR_HEIGHT, BAR_MARGIN, OVERLAY_GAP};
+use crate::state::{ActiveOverlay, AppState, DashboardTab, StartContextMenu, UiAction};
+use crate::views::{
+    active_overlay_height, render_ui, BAR_HEADROOM, BAR_HEIGHT, BAR_MARGIN, OVERLAY_GAP,
+};
 
 const BACKDROP_WINDOW_CLASS: windows::core::PCWSTR = w!("HyperUIGlassBackdropWindow");
 
@@ -85,6 +87,9 @@ struct ShellRuntime {
     telemetry: TelemetrySampler,
     clock: FrameClock,
     own_pid: u32,
+    anim_timer_active: bool,
+    pending_repaint: bool,
+    last_paint_at: Instant,
     _taskbar_guard: TaskbarGuard,
     _tray: Option<TrayIcon>,
 }
@@ -161,7 +166,7 @@ fn run_shell(trial_mode: bool, showcase_mode: bool) -> windows::core::Result<()>
     }
 
     let mon = hyperui_win32::windows::primary_monitor();
-    let initial_h = (BAR_HEIGHT + BAR_MARGIN * 2.0) as i32;
+    let initial_h = (BAR_HEIGHT + BAR_MARGIN * 2.0 + BAR_HEADROOM) as i32;
     let initial_y = mon.work_y + mon.work_height - initial_h;
 
     let backdrop_hwnd = unsafe {
@@ -202,6 +207,7 @@ fn run_shell(trial_mode: bool, showcase_mode: bool) -> windows::core::Result<()>
     let own_pid = std::process::id();
     state.windows = hyperui_win32::windows::enumerate_app_windows(own_pid);
     state.apps = hyperui_win32::apps::scan_start_menu_apps();
+    state.init_default_pins();
     if !showcase_mode {
         state.audio = hyperui_win32::audio::get_audio_state();
         if let Some(clip) = hyperui_win32::clipboard::read_clipboard_text() {
@@ -300,6 +306,9 @@ fn run_shell(trial_mode: bool, showcase_mode: bool) -> windows::core::Result<()>
             telemetry: TelemetrySampler::new(),
             clock: FrameClock::new(),
             own_pid,
+            anim_timer_active: true,
+            pending_repaint: false,
+            last_paint_at: Instant::now(),
             _taskbar_guard: taskbar_guard,
             _tray: tray,
         });
@@ -387,8 +396,18 @@ fn sync_appbar_reservation() {
     });
 }
 
+fn ensure_anim_timer(rt: &mut ShellRuntime) {
+    if !rt.anim_timer_active {
+        let _ = rt.clock.tick();
+        unsafe {
+            SetTimer(rt.hwnd, TIMER_ANIM_ID, 16, None);
+        }
+        rt.anim_timer_active = true;
+    }
+}
+
 fn sync_backdrop_window(rt: &mut ShellRuntime, scale: f32) {
-    let show = rt.state.overlay != ActiveOverlay::None
+    let show = !matches!(rt.state.overlay, ActiveOverlay::None | ActiveOverlay::DockMenu)
         && rt.state.active_overlay_rect.is_some()
         && (!rt.state.config.overlay_animations || rt.state.overlay_anim.value() > 0.72);
 
@@ -411,8 +430,8 @@ fn sync_backdrop_window(rt: &mut ShellRuntime, scale: f32) {
             unsafe {
                 let _ = GetWindowRect(rt.hwnd, &mut host_rc);
             }
-            // Inset by 4 logical px so DWM's 8px rounded corners stay strictly inside our 20-24px rounded panel.
-            let inset = panel.inset(4.0, 4.0);
+            // Inset by 10 logical px so DWM's rectangular blur stays strictly inside our wavy Bezier panel waist.
+            let inset = panel.inset(10.0, 10.0);
             let bx = host_rc.left + (inset.x * scale).round() as i32;
             let by = host_rc.top + (inset.y * scale).round() as i32;
             let bw = (inset.w * scale).round().max(1.0) as i32;
@@ -483,7 +502,7 @@ fn reposition_host_window() {
             + if overlay_h > 0.0 {
                 overlay_h + OVERLAY_GAP
             } else {
-                0.0
+                BAR_HEADROOM
             };
         let phys_h = (logical_h * scale).round() as i32;
 
@@ -508,6 +527,11 @@ fn reposition_host_window() {
         let _ = rt.renderer.draw_at(hwnd, mon.x, y, pw, ph, dpi, |canvas| {
             render_ui(canvas, state, lw, lh);
         });
+        rt.pending_repaint = false;
+        rt.last_paint_at = Instant::now();
+        if rt.state.has_active_animations() {
+            ensure_anim_timer(rt);
+        }
         sync_switcher_thumbs(rt, hwnd, scale);
 
         unsafe {
@@ -571,6 +595,11 @@ fn paint_host_window() {
         let _ = rt.renderer.draw(hwnd, pw, ph, dpi, |canvas| {
             render_ui(canvas, state, lw, lh);
         });
+        rt.pending_repaint = false;
+        rt.last_paint_at = Instant::now();
+        if rt.state.has_active_animations() {
+            ensure_anim_timer(rt);
+        }
         sync_switcher_thumbs(rt, hwnd, scale);
         sync_backdrop_window(rt, scale);
     });
@@ -628,6 +657,7 @@ unsafe extern "system" fn wnd_proc(
             let _ = TrackMouseEvent(&mut tme);
             let x_px = (lparam.0 & 0xFFFF) as i16 as f32;
             let y_px = ((lparam.0 >> 16) & 0xFFFF) as i16 as f32;
+            let mut paint_now = false;
             RUNTIME.with(|slot| {
                 let Ok(mut borrow) = slot.try_borrow_mut() else {
                     return;
@@ -635,6 +665,11 @@ unsafe extern "system" fn wnd_proc(
                 if let Some(rt) = borrow.as_mut() {
                     let scale = hyperui_win32::windows::window_dpi(hwnd) / 96.0;
                     let pt = Point::new(x_px / scale, y_px / scale);
+                    if (rt.state.cursor.x - pt.x).abs() < 0.35
+                        && (rt.state.cursor.y - pt.y).abs() < 0.35
+                    {
+                        return;
+                    }
                     rt.state.cursor = pt;
                     if let Some(slider) = rt.state.dragging_volume_rect {
                         let frac = ((pt.x - slider.x) / slider.w.max(1.0)).clamp(0.0, 1.0);
@@ -646,9 +681,16 @@ unsafe extern "system" fn wnd_proc(
                         rt.state.set_brightness_live(pct);
                     }
                     rt.state.update_dock_hover_targets();
+                    rt.pending_repaint = true;
+                    ensure_anim_timer(rt);
+                    if rt.last_paint_at.elapsed() >= Duration::from_millis(14) {
+                        paint_now = true;
+                    }
                 }
             });
-            paint_host_window();
+            if paint_now {
+                paint_host_window();
+            }
             LRESULT(0)
         }
         WM_MOUSELEAVE => {
@@ -659,6 +701,7 @@ unsafe extern "system" fn wnd_proc(
                 if let Some(rt) = borrow.as_mut() {
                     rt.state.cursor = Point::new(-1.0, -1.0);
                     rt.state.update_dock_hover_targets();
+                    ensure_anim_timer(rt);
                 }
             });
             paint_host_window();
@@ -753,7 +796,18 @@ unsafe extern "system" fn wnd_proc(
                         .cloned()
                     {
                         rt.state.handle_action(hit.action);
+                    } else if rt.state.start_context_menu.is_some() {
+                        rt.state.start_context_menu = None;
+                    } else if rt.state.overlay != ActiveOverlay::None
+                        && !rt
+                            .state
+                            .active_overlay_rect
+                            .map(|r| r.contains(pt))
+                            .unwrap_or(false)
+                    {
+                        rt.state.set_overlay(ActiveOverlay::None);
                     }
+                    ensure_anim_timer(rt);
 
                     if rt.state.config.bar_edge != prev_edge
                         || rt.state.config.auto_hide != prev_auto_hide
@@ -805,6 +859,69 @@ unsafe extern "system" fn wnd_proc(
             }
             LRESULT(0)
         }
+        WM_RBUTTONUP => {
+            let x_px = (lparam.0 & 0xFFFF) as i16 as f32;
+            let y_px = ((lparam.0 >> 16) & 0xFFFF) as i16 as f32;
+            let mut needs_resize = false;
+            let mut needs_paint = false;
+            let mut should_focus = false;
+            RUNTIME.with(|slot| {
+                let Ok(mut borrow) = slot.try_borrow_mut() else {
+                    return;
+                };
+                if let Some(rt) = borrow.as_mut() {
+                    let scale = hyperui_win32::windows::window_dpi(hwnd) / 96.0;
+                    let pt = Point::new(x_px / scale, y_px / scale);
+                    rt.state.cursor = pt;
+                    let prev_rendered = rt.state.rendered_overlay;
+
+                    if let Some(ctx) = rt
+                        .state
+                        .dock_orb_targets
+                        .iter()
+                        .find(|o| o.rect.contains(pt))
+                        .and_then(|o| o.context.clone())
+                    {
+                        rt.state.open_dock_context_menu(ctx);
+                        ensure_anim_timer(rt);
+                        should_focus = true;
+                        needs_paint = true;
+                    } else if rt.state.overlay == ActiveOverlay::Start {
+                        if let Some(card) = rt
+                            .state
+                            .start_card_targets
+                            .iter()
+                            .find(|c| c.rect.contains(pt))
+                        {
+                            rt.state.start_context_menu = Some(StartContextMenu {
+                                app_idx: card.app_idx,
+                                anchor: pt,
+                            });
+                            needs_paint = true;
+                        } else if rt.state.start_context_menu.take().is_some() {
+                            needs_paint = true;
+                        }
+                    } else if rt.state.overlay == ActiveOverlay::DockMenu {
+                        rt.state.set_overlay(ActiveOverlay::None);
+                        ensure_anim_timer(rt);
+                        needs_paint = true;
+                    }
+
+                    if rt.state.rendered_overlay != prev_rendered {
+                        needs_resize = true;
+                    }
+                }
+            });
+            if needs_resize {
+                reposition_host_window();
+            } else if needs_paint {
+                paint_host_window();
+            }
+            if should_focus {
+                hyperui_win32::windows::focus_window(hwnd);
+            }
+            LRESULT(0)
+        }
         WM_MBUTTONUP => {
             let x_px = (lparam.0 & 0xFFFF) as i16 as f32;
             let y_px = ((lparam.0 >> 16) & 0xFFFF) as i16 as f32;
@@ -816,11 +933,12 @@ unsafe extern "system" fn wnd_proc(
                 if let Some(rt) = borrow.as_mut() {
                     let scale = hyperui_win32::windows::window_dpi(hwnd) / 96.0;
                     let pt = Point::new(x_px / scale, y_px / scale);
-                    if let Some(&(_, target_hwnd)) = rt
+                    if let Some(target_hwnd) = rt
                         .state
-                        .dock_window_rects
+                        .dock_orb_targets
                         .iter()
-                        .find(|(r, _)| r.contains(pt))
+                        .find(|o| o.rect.contains(pt))
+                        .and_then(|o| o.hwnd)
                     {
                         rt.state
                             .handle_action(crate::state::UiAction::CloseWindow(target_hwnd));
@@ -847,7 +965,22 @@ unsafe extern "system" fn wnd_proc(
                 if let Some(rt) = borrow.as_mut() {
                     let scale = hyperui_win32::windows::window_dpi(hwnd) / 96.0;
                     let logical = Point::new(pt.x as f32 / scale, pt.y as f32 / scale);
-                    if rt
+                    if rt.state.overlay == ActiveOverlay::Start
+                        && rt
+                            .state
+                            .start_scroll_rect
+                            .map(|r| r.contains(logical))
+                            .unwrap_or(false)
+                    {
+                        let step = if delta > 0 { -58.0 } else { 58.0 };
+                        let next =
+                            (rt.state.start_scroll + step).clamp(0.0, rt.state.start_max_scroll);
+                        if (next - rt.state.start_scroll).abs() > 0.5 {
+                            rt.state.start_scroll = next;
+                            rt.state.start_context_menu = None;
+                            changed = true;
+                        }
+                    } else if rt
                         .state
                         .volume_scroll_rects
                         .iter()
@@ -1036,15 +1169,26 @@ unsafe extern "system" fn wnd_proc(
 
                         let dt = rt.clock.tick();
                         let (dirty, resize) = rt.state.step_animations(dt);
-                        if dirty {
+                        if dirty || rt.pending_repaint {
                             repaint = true;
                         }
                         if resize {
                             needs_resize = true;
                         }
+                        // Sleep the 60 Hz timer when completely settled for 0% idle CPU.
+                        if !dirty
+                            && !resize
+                            && !rt.pending_repaint
+                            && !rt.state.config.auto_hide
+                            && !rt.state.has_active_animations()
+                        {
+                            let _ = KillTimer(hwnd, TIMER_ANIM_ID);
+                            rt.anim_timer_active = false;
+                        }
                     } else if wparam.0 == TIMER_POLL_ID {
                         rt.state.windows =
                             hyperui_win32::windows::enumerate_app_windows(rt.own_pid);
+                        rt.state.prune_window_caches();
                         if !rt.state.showcase_mode {
                             rt.state.telemetry = rt.telemetry.sample();
                             rt.state.push_cpu_sample(rt.state.telemetry.cpu_percent);

@@ -5,5 +5,5 @@ pub mod canvas;
 pub mod thumbnail;
 
 pub use backdrop::{apply_glass_backdrop, BackdropKind};
-pub use canvas::{BarBump, Canvas, FontWeight, SurfaceRenderer, TextAlign};
+pub use canvas::{BarBump, Canvas, FontWeight, SurfaceRenderer, TextAlign, WaveArch};
 pub use thumbnail::DwmThumbnail;

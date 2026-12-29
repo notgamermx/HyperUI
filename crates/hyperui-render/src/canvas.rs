@@ -13,14 +13,15 @@ use windows::Win32::Graphics::Direct2D::Common::{
 };
 use windows::Win32::Graphics::Direct2D::{
     D2D1CreateFactory, ID2D1Bitmap, ID2D1DCRenderTarget, ID2D1Factory, ID2D1LinearGradientBrush,
-    ID2D1PathGeometry, ID2D1SolidColorBrush, ID2D1StrokeStyle, D2D1_ANTIALIAS_MODE_PER_PRIMITIVE,
-    D2D1_ARC_SEGMENT, D2D1_ARC_SIZE_SMALL, D2D1_BITMAP_INTERPOLATION_MODE_LINEAR,
-    D2D1_BITMAP_PROPERTIES, D2D1_CAP_STYLE_ROUND, D2D1_DRAW_TEXT_OPTIONS_CLIP, D2D1_ELLIPSE,
-    D2D1_EXTEND_MODE_CLAMP, D2D1_FACTORY_TYPE_SINGLE_THREADED, D2D1_GAMMA_2_2,
-    D2D1_LAYER_OPTIONS_NONE, D2D1_LAYER_PARAMETERS, D2D1_LINEAR_GRADIENT_BRUSH_PROPERTIES,
-    D2D1_LINE_JOIN_ROUND, D2D1_RENDER_TARGET_PROPERTIES, D2D1_RENDER_TARGET_TYPE_DEFAULT,
-    D2D1_ROUNDED_RECT, D2D1_STROKE_STYLE_PROPERTIES, D2D1_SWEEP_DIRECTION,
-    D2D1_SWEEP_DIRECTION_CLOCKWISE, D2D1_SWEEP_DIRECTION_COUNTER_CLOCKWISE,
+    ID2D1PathGeometry, ID2D1RadialGradientBrush, ID2D1SolidColorBrush, ID2D1StrokeStyle,
+    D2D1_ANTIALIAS_MODE_PER_PRIMITIVE, D2D1_ARC_SEGMENT, D2D1_ARC_SIZE_SMALL,
+    D2D1_BITMAP_INTERPOLATION_MODE_LINEAR, D2D1_BITMAP_PROPERTIES, D2D1_CAP_STYLE_ROUND,
+    D2D1_DRAW_TEXT_OPTIONS_CLIP, D2D1_ELLIPSE, D2D1_EXTEND_MODE_CLAMP,
+    D2D1_FACTORY_TYPE_SINGLE_THREADED, D2D1_GAMMA_2_2, D2D1_LAYER_OPTIONS_NONE,
+    D2D1_LAYER_PARAMETERS, D2D1_LINEAR_GRADIENT_BRUSH_PROPERTIES, D2D1_LINE_JOIN_ROUND,
+    D2D1_RADIAL_GRADIENT_BRUSH_PROPERTIES, D2D1_RENDER_TARGET_PROPERTIES,
+    D2D1_RENDER_TARGET_TYPE_DEFAULT, D2D1_ROUNDED_RECT, D2D1_STROKE_STYLE_PROPERTIES,
+    D2D1_SWEEP_DIRECTION, D2D1_SWEEP_DIRECTION_CLOCKWISE, D2D1_SWEEP_DIRECTION_COUNTER_CLOCKWISE,
     D2D1_TEXT_ANTIALIAS_MODE_GRAYSCALE,
 };
 use windows::Win32::Graphics::DirectWrite::{
@@ -134,6 +135,8 @@ pub struct SurfaceRenderer {
     layer: Option<LayerSurface>,
     text_formats: HashMap<TextKey, IDWriteTextFormat>,
     bitmaps: HashMap<u64, ID2D1Bitmap>,
+    cached_wave_bar: Option<(Rect, WaveArch, ID2D1PathGeometry)>,
+    cached_wavy_panel: Option<(Rect, ID2D1PathGeometry)>,
     dpi: f32,
 }
 
@@ -160,6 +163,8 @@ impl SurfaceRenderer {
             layer: None,
             text_formats: HashMap::new(),
             bitmaps: HashMap::new(),
+            cached_wave_bar: None,
+            cached_wavy_panel: None,
             dpi: 96.0,
         })
     }
@@ -207,6 +212,8 @@ impl SurfaceRenderer {
 
     pub fn discard_target(&mut self) {
         self.bitmaps.clear();
+        self.cached_wave_bar = None;
+        self.cached_wavy_panel = None;
         self.brush = None;
         self.target = None;
         self.layer = None;
@@ -257,6 +264,8 @@ impl SurfaceRenderer {
                 dwrite: &self.dwrite,
                 text_formats: &mut self.text_formats,
                 bitmaps: &mut self.bitmaps,
+                cached_wave_bar: &mut self.cached_wave_bar,
+                cached_wavy_panel: &mut self.cached_wavy_panel,
             };
             f(&mut canvas);
         }
@@ -337,6 +346,22 @@ pub struct BarBump {
     pub upward: bool,
 }
 
+/// Parameters for the flowing sinusoidal wave-arch center of the floating bar
+/// (both top and bottom edges curve smoothly in the same direction).
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct WaveArch {
+    /// Horizontal center of the dock arch.
+    pub center_x: f32,
+    /// Half-width of the smooth raised-cosine wave arch.
+    pub half_span: f32,
+    /// Peak lift of the outer (top) edge at `center_x`.
+    pub top_lift: f32,
+    /// Gentle lift of the inner (bottom) edge at `center_x`.
+    pub bottom_lift: f32,
+    /// `true` when the bar sits at the bottom of the screen (arch curves upward).
+    pub upward: bool,
+}
+
 pub struct Canvas<'a> {
     d2d: &'a ID2D1Factory,
     target: &'a ID2D1DCRenderTarget,
@@ -345,6 +370,8 @@ pub struct Canvas<'a> {
     dwrite: &'a IDWriteFactory,
     text_formats: &'a mut HashMap<TextKey, IDWriteTextFormat>,
     bitmaps: &'a mut HashMap<u64, ID2D1Bitmap>,
+    cached_wave_bar: &'a mut Option<(Rect, WaveArch, ID2D1PathGeometry)>,
+    cached_wavy_panel: &'a mut Option<(Rect, ID2D1PathGeometry)>,
 }
 
 impl<'a> Canvas<'a> {
@@ -732,6 +759,563 @@ impl<'a> Canvas<'a> {
         }
     }
 
+    /// Create a radial gradient brush centered at `center` with radii `(rx, ry)`.
+    pub fn radial_brush(
+        &self,
+        center: Point,
+        rx: f32,
+        ry: f32,
+        stops: &[(f32, Rgba)],
+    ) -> Option<ID2D1RadialGradientBrush> {
+        let d2d_stops: Vec<D2D1_GRADIENT_STOP> = stops
+            .iter()
+            .map(|(pos, c)| D2D1_GRADIENT_STOP {
+                position: *pos,
+                color: to_d2d_color(*c),
+            })
+            .collect();
+        unsafe {
+            let col = self
+                .target
+                .CreateGradientStopCollection(&d2d_stops, D2D1_GAMMA_2_2, D2D1_EXTEND_MODE_CLAMP)
+                .ok()?;
+            let props = D2D1_RADIAL_GRADIENT_BRUSH_PROPERTIES {
+                center: D2D_POINT_2F {
+                    x: center.x,
+                    y: center.y,
+                },
+                gradientOriginOffset: D2D_POINT_2F { x: 0.0, y: 0.0 },
+                radiusX: rx.max(0.5),
+                radiusY: ry.max(0.5),
+            };
+            self.target
+                .CreateRadialGradientBrush(&props, None, &col)
+                .ok()
+        }
+    }
+
+    /// Fill an elliptical radial glow / multi-stop radial gradient.
+    pub fn fill_radial_glow(&self, center: Point, rx: f32, ry: f32, stops: &[(f32, Rgba)]) {
+        if let Some(b) = self.radial_brush(center, rx, ry, stops) {
+            let ellipse = D2D1_ELLIPSE {
+                point: D2D_POINT_2F {
+                    x: center.x,
+                    y: center.y,
+                },
+                radiusX: rx,
+                radiusY: ry,
+            };
+            unsafe {
+                self.target.FillEllipse(&ellipse, &b);
+            }
+        }
+    }
+
+    /// Build a symmetric diamond-lens capsule outline whose top AND bottom edges bulge smoothly
+    /// outward by `bulge` logical px at the horizontal center (used by the central plasma pill).
+    fn lens_pill_geometry(&self, rect: Rect, bulge: f32) -> Option<ID2D1PathGeometry> {
+        let r = rect.h * 0.5;
+        let (x0, x1, y0, y1) = (rect.x, rect.right(), rect.y, rect.bottom());
+        let cx = rect.center().x;
+        let cy = rect.center().y;
+        let half_span = (cx - (x0 + r)).max(1.0);
+        let pt = |x: f32, y: f32| D2D_POINT_2F { x, y };
+        let arc = |x: f32, y: f32| D2D1_ARC_SEGMENT {
+            point: pt(x, y),
+            size: D2D_SIZE_F {
+                width: r,
+                height: r,
+            },
+            rotationAngle: 0.0,
+            sweepDirection: D2D1_SWEEP_DIRECTION_CLOCKWISE,
+            arcSize: D2D1_ARC_SIZE_SMALL,
+        };
+        unsafe {
+            let path = self.d2d.CreatePathGeometry().ok()?;
+            let sink = path.Open().ok()?;
+            sink.SetFillMode(D2D1_FILL_MODE_WINDING);
+            sink.BeginFigure(pt(x0 + r, y0), D2D1_FIGURE_BEGIN_FILLED);
+            // Top diamond-lens swell
+            sink.AddBezier(&D2D1_BEZIER_SEGMENT {
+                point1: pt(x0 + r + half_span * 0.24, y0),
+                point2: pt(cx - half_span * 0.34, y0 - bulge),
+                point3: pt(cx, y0 - bulge),
+            });
+            sink.AddBezier(&D2D1_BEZIER_SEGMENT {
+                point1: pt(cx + half_span * 0.34, y0 - bulge),
+                point2: pt(x1 - r - half_span * 0.24, y0),
+                point3: pt(x1 - r, y0),
+            });
+            // Right semicircular cap
+            sink.AddArc(&arc(x1, cy));
+            sink.AddArc(&arc(x1 - r, y1));
+            // Bottom symmetric diamond-lens swell
+            sink.AddBezier(&D2D1_BEZIER_SEGMENT {
+                point1: pt(x1 - r - half_span * 0.24, y1),
+                point2: pt(cx + half_span * 0.34, y1 + bulge),
+                point3: pt(cx, y1 + bulge),
+            });
+            sink.AddBezier(&D2D1_BEZIER_SEGMENT {
+                point1: pt(cx - half_span * 0.34, y1 + bulge),
+                point2: pt(x0 + r + half_span * 0.24, y1),
+                point3: pt(x0 + r, y1),
+            });
+            // Left semicircular cap
+            sink.AddArc(&arc(x0, cy));
+            sink.AddArc(&arc(x0 + r, y0));
+            sink.EndFigure(D2D1_FIGURE_END_CLOSED);
+            sink.Close().ok()?;
+            Some(path)
+        }
+    }
+
+    /// Draw the central diamond-lens liquid-glass capsule with outer cyan/violet halo,
+    /// translucent dark teal glass body, and luminous specular border.
+    pub fn liquid_lens_pill(&self, rect: Rect, bulge: f32, bg: Rgba, accent: Rgba, is_dark: bool) {
+        let Some(geom) = self.lens_pill_geometry(rect, bulge) else {
+            self.liquid_pill(rect, rect.h * 0.5, bg, accent, is_dark);
+            return;
+        };
+        let c = rect.center();
+        let cyan = Rgba::from_hex(0x2DD4BF);
+        // Ambient cyan-violet outer glow behind the central bulge
+        if is_dark {
+            self.fill_radial_glow(
+                c,
+                rect.w * 0.42,
+                rect.h * 0.5 + bulge + 10.0,
+                &[
+                    (0.0, Rgba::from_hex(0x8B5CF6).with_alpha(0.24)),
+                    (0.55, cyan.with_alpha(0.14)),
+                    (1.0, cyan.with_alpha(0.0)),
+                ],
+            );
+        }
+
+        unsafe {
+            let mut prev = Matrix3x2::identity();
+            self.target.GetTransform(&mut prev);
+            let shadow_scale = if is_dark { 1.0 } else { 0.55 };
+            for (dy, alpha) in [(6.0f32, 0.06f32), (3.5, 0.09), (1.5, 0.13)] {
+                let mut m = prev;
+                m.M31 += dy * prev.M21;
+                m.M32 += dy * prev.M22;
+                self.target.SetTransform(&m);
+                self.set_color(Rgba::BLACK.with_alpha(alpha * shadow_scale));
+                self.target.FillGeometry(&geom, self.brush, None);
+            }
+            self.target.SetTransform(&prev);
+
+            let top_tint = if is_dark {
+                bg.mix(cyan, 0.22).mix(Rgba::WHITE, 0.08)
+            } else {
+                bg.mix(Rgba::WHITE, 0.35)
+            };
+            let bot_tint = if is_dark {
+                bg.mix(cyan, 0.14).mix(Rgba::BLACK, 0.22)
+            } else {
+                bg.mix(accent, 0.08)
+            };
+            if let Some(b) = self.linear_brush(
+                Point::new(c.x, rect.y - bulge),
+                Point::new(c.x, rect.bottom() + bulge),
+                &[(0.0, top_tint), (0.5, bg), (1.0, bot_tint)],
+            ) {
+                self.target.FillGeometry(&geom, &b, None);
+            } else {
+                self.set_color(bg);
+                self.target.FillGeometry(&geom, self.brush, None);
+            }
+
+            let rim_edge = if is_dark {
+                cyan.mix(Rgba::WHITE, 0.35)
+            } else {
+                Rgba::WHITE
+            };
+            let rim_mid = if is_dark {
+                Rgba::from_hex(0xC4B5FD).mix(Rgba::WHITE, 0.45)
+            } else {
+                Rgba::WHITE
+            };
+            if let Some(b) = self.linear_brush(
+                Point::new(rect.x, c.y),
+                Point::new(rect.right(), c.y),
+                &[
+                    (0.0, rim_edge.with_alpha(0.38)),
+                    (0.28, rim_edge.with_alpha(0.52)),
+                    (0.50, rim_mid.with_alpha(0.75)),
+                    (0.72, rim_edge.with_alpha(0.52)),
+                    (1.0, rim_edge.with_alpha(0.38)),
+                ],
+            ) {
+                self.target.DrawGeometry(&geom, &b, 1.25, self.round_stroke);
+            }
+        }
+    }
+
+    /// Build a single continuous capsule bar whose center curves smoothly like a flowing wave
+    /// (outer edge rises by `top_lift`, inner edge arches gently by `bottom_lift` in the same direction).
+    fn wave_bar_geometry(&self, rect: Rect, arch: WaveArch) -> Option<ID2D1PathGeometry> {
+        let r = rect.h * 0.5;
+        let (x0, x1, y0, y1) = (rect.x, rect.right(), rect.y, rect.bottom());
+        let up = arch.upward;
+        let pt = |x: f32, y: f32| D2D_POINT_2F {
+            x,
+            y: if up { y } else { y0 + y1 - y },
+        };
+        let sweep: D2D1_SWEEP_DIRECTION = if up {
+            D2D1_SWEEP_DIRECTION_CLOCKWISE
+        } else {
+            D2D1_SWEEP_DIRECTION_COUNTER_CLOCKWISE
+        };
+        let arc = |x: f32, y: f32| D2D1_ARC_SEGMENT {
+            point: pt(x, y),
+            size: D2D_SIZE_F {
+                width: r,
+                height: r,
+            },
+            rotationAngle: 0.0,
+            sweepDirection: sweep,
+            arcSize: D2D1_ARC_SIZE_SMALL,
+        };
+
+        let cx = arch.center_x.clamp(x0 + r + 20.0, x1 - r - 20.0);
+        let l0 = (cx - arch.half_span).max(x0 + r);
+        let r0 = (cx + arch.half_span).min(x1 - r);
+        let l_span = (cx - l0).max(1.0);
+        let r_span = (r0 - cx).max(1.0);
+        let top_peak = y0 - arch.top_lift;
+        let bot_peak = y1 - arch.bottom_lift;
+
+        unsafe {
+            let path = self.d2d.CreatePathGeometry().ok()?;
+            let sink = path.Open().ok()?;
+            sink.SetFillMode(D2D1_FILL_MODE_WINDING);
+            sink.BeginFigure(pt(x0 + r, y0), D2D1_FIGURE_BEGIN_FILLED);
+
+            // Top edge: flat left wing -> smooth raised-cosine wave crest -> flat right wing
+            sink.AddLine(pt(l0, y0));
+            sink.AddBezier(&D2D1_BEZIER_SEGMENT {
+                point1: pt(l0 + l_span * 0.42, y0),
+                point2: pt(cx - l_span * 0.36, top_peak),
+                point3: pt(cx, top_peak),
+            });
+            sink.AddBezier(&D2D1_BEZIER_SEGMENT {
+                point1: pt(cx + r_span * 0.36, top_peak),
+                point2: pt(r0 - r_span * 0.42, y0),
+                point3: pt(r0, y0),
+            });
+            sink.AddLine(pt(x1 - r, y0));
+
+            // Right semicircular end cap
+            sink.AddArc(&arc(x1, y0 + r));
+            sink.AddArc(&arc(x1 - r, y1));
+
+            // Bottom edge: flat right wing -> gentle upward wave arch under center dock -> flat left wing
+            sink.AddLine(pt(r0, y1));
+            sink.AddBezier(&D2D1_BEZIER_SEGMENT {
+                point1: pt(r0 - r_span * 0.42, y1),
+                point2: pt(cx + r_span * 0.36, bot_peak),
+                point3: pt(cx, bot_peak),
+            });
+            sink.AddBezier(&D2D1_BEZIER_SEGMENT {
+                point1: pt(cx - l_span * 0.36, bot_peak),
+                point2: pt(l0 + l_span * 0.42, y1),
+                point3: pt(l0, y1),
+            });
+            sink.AddLine(pt(x0 + r, y1));
+
+            // Left semicircular end cap
+            sink.AddArc(&arc(x0, y0 + r));
+            sink.AddArc(&arc(x0 + r, y0));
+
+            sink.EndFigure(D2D1_FIGURE_END_CLOSED);
+            sink.Close().ok()?;
+            Some(path)
+        }
+    }
+
+    /// Draw the single continuous smoky rain-glass bar with a flowing sinusoidal center wave arch,
+    /// feathered shadow, frosted slate-blue glass gradient, and luminous top specular streak.
+    pub fn liquid_wave_bar(
+        &mut self,
+        rect: Rect,
+        arch: WaveArch,
+        bg: Rgba,
+        accent: Rgba,
+        is_dark: bool,
+    ) {
+        let geom = match self.cached_wave_bar.as_ref() {
+            Some((r_cached, a_cached, g)) if *r_cached == rect && *a_cached == arch => g.clone(),
+            _ => {
+                let Some(built) = self.wave_bar_geometry(rect, arch) else {
+                    self.liquid_pill(rect, rect.h * 0.5, bg, accent, is_dark);
+                    return;
+                };
+                *self.cached_wave_bar = Some((rect, arch, built.clone()));
+                built
+            }
+        };
+        let (top_y, bot_y) = if arch.upward {
+            (rect.y - arch.top_lift, rect.bottom())
+        } else {
+            (rect.y, rect.bottom() + arch.top_lift)
+        };
+
+        unsafe {
+            // 1. Soft multi-step elevation shadow following the curved wave silhouette
+            let mut prev = Matrix3x2::identity();
+            self.target.GetTransform(&mut prev);
+            let shadow_scale = if is_dark { 1.0 } else { 0.50 };
+            for (dy, alpha) in [(8.5f32, 0.055f32), (5.0, 0.085), (2.0, 0.13)] {
+                let mut m = prev;
+                m.M31 += dy * prev.M21;
+                m.M32 += dy * prev.M22;
+                self.target.SetTransform(&m);
+                self.set_color(Rgba::BLACK.with_alpha(alpha * shadow_scale));
+                self.target.FillGeometry(&geom, self.brush, None);
+            }
+            self.target.SetTransform(&prev);
+
+            // 2. Crisp midnight-slate liquid-glass vertical gradient fill
+            let top_c = if is_dark {
+                Rgba::from_hex(0x253247)
+                    .mix(accent, 0.05)
+                    .with_alpha((bg.a + 0.04).clamp(0.62, 0.78))
+            } else {
+                bg.mix(Rgba::WHITE, 0.38)
+            };
+            let mid_c = if is_dark {
+                Rgba::from_hex(0x161F2E)
+                    .mix(accent, 0.04)
+                    .with_alpha(bg.a.clamp(0.58, 0.74))
+            } else {
+                bg
+            };
+            let bot_c = if is_dark {
+                Rgba::from_hex(0x0E1522).with_alpha((bg.a + 0.04).clamp(0.62, 0.78))
+            } else {
+                bg.mix(accent, 0.05)
+            };
+            if let Some(b) = self.linear_brush(
+                Point::new(rect.x, top_y),
+                Point::new(rect.x, bot_y),
+                &[(0.0, top_c), (0.50, mid_c), (1.0, bot_c)],
+            ) {
+                self.target.FillGeometry(&geom, &b, None);
+            } else {
+                self.set_color(mid_c);
+                self.target.FillGeometry(&geom, self.brush, None);
+            }
+
+            // 3. Soft upper arch refraction glow
+            self.fill_radial_glow(
+                Point::new(arch.center_x, top_y + 16.0),
+                arch.half_span * 0.85,
+                28.0,
+                &[
+                    (
+                        0.0,
+                        Rgba::WHITE.with_alpha(if is_dark { 0.11 } else { 0.28 }),
+                    ),
+                    (1.0, Rgba::WHITE.with_alpha(0.0)),
+                ],
+            );
+
+            // 4. Specular glass rim stroke with bright white streak across shoulder & wave crest
+            let rim = if is_dark {
+                Rgba::from_hex(0xD8E4F6)
+            } else {
+                Rgba::WHITE
+            };
+            if let Some(b) = self.linear_brush(
+                Point::new(rect.x, rect.y),
+                Point::new(rect.right(), rect.y),
+                &[
+                    (0.0, rim.with_alpha(0.36)),
+                    (0.24, Rgba::WHITE.with_alpha(0.68)),
+                    (0.48, Rgba::WHITE.with_alpha(0.82)),
+                    (0.72, rim.with_alpha(0.48)),
+                    (1.0, rim.with_alpha(0.34)),
+                ],
+            ) {
+                self.target.DrawGeometry(&geom, &b, 1.25, self.round_stroke);
+            }
+        }
+    }
+
+    /// Build an organic wavy liquid-glass panel outline matching the sculpted S-curve panel
+    /// silhouette (top wave crest toward top-right, gentle liquid side waists, soft bottom wave).
+    fn wavy_panel_geometry(&self, rect: Rect) -> Option<ID2D1PathGeometry> {
+        let (x0, x1, y0, y1) = (rect.x, rect.right(), rect.y, rect.bottom());
+        let (w, h) = (rect.w, rect.h);
+        let cr = 28.0f32.min(w * 0.2).min(h * 0.2);
+        let pt = |x: f32, y: f32| D2D_POINT_2F { x, y };
+
+        let tl_top = pt(x0 + cr, y0 + 2.5);
+        let tr_top = pt(x1 - cr, y0 - 5.5);
+        let tr_right = pt(x1 + 1.5, y0 + cr - 3.0);
+        let br_right = pt(x1 + 1.0, y1 - cr);
+        let br_bot = pt(x1 - cr, y1);
+        let bl_bot = pt(x0 + cr, y1);
+        let bl_left = pt(x0 - 1.0, y1 - cr);
+        let tl_left = pt(x0 - 1.2, y0 + cr + 2.0);
+
+        unsafe {
+            let path = self.d2d.CreatePathGeometry().ok()?;
+            let sink = path.Open().ok()?;
+            sink.SetFillMode(D2D1_FILL_MODE_WINDING);
+            sink.BeginFigure(tl_top, D2D1_FIGURE_BEGIN_FILLED);
+            // Top S-wave: gentle dip left-center -> graceful upward crest toward top-right
+            sink.AddBezier(&D2D1_BEZIER_SEGMENT {
+                point1: pt(x0 + w * 0.33, y0 + 7.5),
+                point2: pt(x0 + w * 0.70, y0 - 8.5),
+                point3: tr_top,
+            });
+            // Top-right rounded corner
+            sink.AddBezier(&D2D1_BEZIER_SEGMENT {
+                point1: pt(x1 - cr * 0.30, y0 - 4.2),
+                point2: pt(x1 + 3.2, y0 + cr * 0.32 - 3.0),
+                point3: tr_right,
+            });
+            // Right S-wave: gentle inward waist pinch -> soft lower swell
+            sink.AddBezier(&D2D1_BEZIER_SEGMENT {
+                point1: pt(x1 - 8.5, y0 + h * 0.42),
+                point2: pt(x1 + 4.0, y0 + h * 0.76),
+                point3: br_right,
+            });
+            // Bottom-right rounded corner
+            sink.AddBezier(&D2D1_BEZIER_SEGMENT {
+                point1: pt(x1 + 0.2, y1 - cr * 0.36),
+                point2: pt(x1 - cr * 0.36, y1 + 0.5),
+                point3: br_bot,
+            });
+            // Bottom subtle wave
+            sink.AddBezier(&D2D1_BEZIER_SEGMENT {
+                point1: pt(x0 + w * 0.66, y1 + 2.2),
+                point2: pt(x0 + w * 0.34, y1 - 2.0),
+                point3: bl_bot,
+            });
+            // Bottom-left rounded corner
+            sink.AddBezier(&D2D1_BEZIER_SEGMENT {
+                point1: pt(x0 + cr * 0.36, y1 + 0.5),
+                point2: pt(x0 - 1.8, y1 - cr * 0.36),
+                point3: bl_left,
+            });
+            // Left S-wave: soft lower swell -> gentle inward middle pinch -> upper shoulder
+            sink.AddBezier(&D2D1_BEZIER_SEGMENT {
+                point1: pt(x0 - 3.2, y0 + h * 0.74),
+                point2: pt(x0 + 7.5, y0 + h * 0.42),
+                point3: tl_left,
+            });
+            // Top-left rounded corner
+            sink.AddBezier(&D2D1_BEZIER_SEGMENT {
+                point1: pt(x0 - 3.2, y0 + cr * 0.36 + 2.0),
+                point2: pt(x0 + cr * 0.34, y0 + 1.0),
+                point3: tl_top,
+            });
+            sink.EndFigure(D2D1_FIGURE_END_CLOSED);
+            sink.Close().ok()?;
+            Some(path)
+        }
+    }
+
+    /// Draw an organic wavy frosted liquid-glass overlay panel with feathered drop shadow,
+    /// smoky slate-glass gradient fill, subtle inner refraction sheen, and directional specular rim.
+    pub fn liquid_wavy_panel(&mut self, rect: Rect, bg: Rgba, accent: Rgba, is_dark: bool) {
+        let geom = match self.cached_wavy_panel.as_ref() {
+            Some((r_cached, g)) if *r_cached == rect => g.clone(),
+            _ => {
+                let Some(built) = self.wavy_panel_geometry(rect) else {
+                    self.liquid_pill(rect, 28.0, bg, accent, is_dark);
+                    return;
+                };
+                *self.cached_wavy_panel = Some((rect, built.clone()));
+                built
+            }
+        };
+        unsafe {
+            // 1. Multi-layer soft elevation shadow
+            let mut prev = Matrix3x2::identity();
+            self.target.GetTransform(&mut prev);
+            let shadow_scale = if is_dark { 1.0 } else { 0.50 };
+            for (dy, alpha) in [(11.0f32, 0.045f32), (7.0, 0.065), (3.5, 0.09), (1.5, 0.12)] {
+                let mut m = prev;
+                m.M31 += dy * prev.M21;
+                m.M32 += dy * prev.M22;
+                self.target.SetTransform(&m);
+                self.set_color(Rgba::BLACK.with_alpha(alpha * shadow_scale));
+                self.target.FillGeometry(&geom, self.brush, None);
+            }
+            self.target.SetTransform(&prev);
+
+            // 2. Airy obsidian-cobalt frosted-glass vertical gradient fill
+            let top_c = if is_dark {
+                Rgba::from_hex(0x1E293B)
+                    .mix(accent, 0.05)
+                    .with_alpha((bg.a + 0.04).clamp(0.66, 0.80))
+            } else {
+                bg.mix(Rgba::WHITE, 0.38)
+            };
+            let mid_c = if is_dark {
+                Rgba::from_hex(0x121A28)
+                    .mix(accent, 0.04)
+                    .with_alpha(bg.a.clamp(0.64, 0.78))
+            } else {
+                bg
+            };
+            let bot_c = if is_dark {
+                Rgba::from_hex(0x0C1320).with_alpha((bg.a + 0.04).clamp(0.66, 0.80))
+            } else {
+                bg.mix(accent, 0.05)
+            };
+            if let Some(b) = self.linear_brush(
+                Point::new(rect.x, rect.y - 8.0),
+                Point::new(rect.x, rect.bottom() + 4.0),
+                &[(0.0, top_c), (0.48, mid_c), (1.0, bot_c)],
+            ) {
+                self.target.FillGeometry(&geom, &b, None);
+            } else {
+                self.set_color(mid_c);
+                self.target.FillGeometry(&geom, self.brush, None);
+            }
+
+            // 3. Soft upper-right frosted glass refraction highlight
+            self.fill_radial_glow(
+                Point::new(rect.x + rect.w * 0.72, rect.y + 24.0),
+                rect.w * 0.45,
+                60.0,
+                &[
+                    (
+                        0.0,
+                        Rgba::WHITE.with_alpha(if is_dark { 0.08 } else { 0.24 }),
+                    ),
+                    (1.0, Rgba::WHITE.with_alpha(0.0)),
+                ],
+            );
+
+            // 4. Directional specular rim stroke (brightest along top wave crest & bottom-right)
+            let rim = if is_dark {
+                Rgba::from_hex(0xDCE8F8)
+            } else {
+                Rgba::WHITE
+            };
+            if let Some(b) = self.linear_brush(
+                Point::new(rect.x, rect.y - 6.0),
+                Point::new(rect.right(), rect.bottom()),
+                &[
+                    (0.0, rim.with_alpha(0.46)),
+                    (0.28, Rgba::WHITE.with_alpha(0.62)),
+                    (0.55, rim.with_alpha(0.20)),
+                    (0.82, rim.with_alpha(0.28)),
+                    (1.0, rim.with_alpha(0.42)),
+                ],
+            ) {
+                self.target.DrawGeometry(&geom, &b, 1.3, self.round_stroke);
+            }
+        }
+    }
+
     /// Build the outline of a capsule bar with an optional smooth raised "bump" in the middle.
     fn bar_geometry(&self, rect: Rect, bump: Option<BarBump>) -> Option<ID2D1PathGeometry> {
         let r = rect.h * 0.5;
@@ -881,24 +1465,32 @@ impl<'a> Canvas<'a> {
         if samples.len() < 2 || rect.w <= 4.0 || rect.h <= 4.0 {
             return;
         }
+        let mut lo = f32::INFINITY;
+        let mut hi = f32::NEG_INFINITY;
+        for &v in samples {
+            lo = lo.min(v);
+            hi = hi.max(v);
+        }
+        let min_v = (lo - 4.0).max(0.0);
+        let span = (hi - min_v + 4.0).max(22.0);
         let n = samples.len();
         let step_x = rect.w / ((n - 1) as f32);
         let pts: Vec<Point> = samples
             .iter()
             .enumerate()
             .map(|(i, &v)| {
-                let frac = (v / 100.0).clamp(0.04, 0.96);
+                let frac = ((v - min_v) / span).clamp(0.06, 0.94);
                 Point::new(rect.x + (i as f32) * step_x, rect.bottom() - frac * rect.h)
             })
             .collect();
 
         // Soft outer glow pass
         for seg in pts.windows(2) {
-            self.draw_line(seg[0], seg[1], 4.0, color.with_alpha(0.24));
+            self.draw_line(seg[0], seg[1], 3.8, color.with_alpha(0.28));
         }
         // Crisp foreground curve
         for seg in pts.windows(2) {
-            self.draw_line(seg[0], seg[1], 1.75, color);
+            self.draw_line(seg[0], seg[1], 1.65, color);
         }
     }
 
@@ -1654,6 +2246,24 @@ impl<'a> Canvas<'a> {
         if w > 0.0 {
             self.fill_rounded_rect(Rect::new(rect.x, rect.y, w.min(rect.w), rect.h), r, fill);
         }
+    }
+
+    /// Fast zero-copy path: draw an already-cached `ID2D1Bitmap` by key without cloning pixel buffers.
+    pub fn draw_cached_icon(&self, cache_key: u64, rect: Rect) -> bool {
+        let Some(bitmap) = self.bitmaps.get(&cache_key) else {
+            return false;
+        };
+        let dst = to_d2d_rect(rect);
+        unsafe {
+            self.target.DrawBitmap(
+                bitmap,
+                Some(&dst),
+                1.0,
+                D2D1_BITMAP_INTERPOLATION_MODE_LINEAR,
+                None,
+            );
+        }
+        true
     }
 
     pub fn draw_bgra_icon(&mut self, cache_key: u64, rect: Rect, size: u32, bgra: &[u8]) {

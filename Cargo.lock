@@ -32,7 +32,7 @@ checksum = "735eaa21a6a5ffb2e84362faaeb90c05ba8e19797ca30428478cb6ea3a4921bc"
 
 [[package]]
 name = "hyperui"
-version = "0.1.8"
+version = "0.1.9"
 dependencies = [
  "hyperui-anim",
  "hyperui-render",
@@ -47,11 +47,11 @@ dependencies = [
 
 [[package]]
 name = "hyperui-anim"
-version = "0.1.8"
+version = "0.1.9"
 
 [[package]]
 name = "hyperui-render"
-version = "0.1.8"
+version = "0.1.9"
 dependencies = [
  "hyperui-theme",
  "windows",
@@ -60,14 +60,14 @@ dependencies = [
 
 [[package]]
 name = "hyperui-theme"
-version = "0.1.8"
+version = "0.1.9"
 dependencies = [
  "serde",
 ]
 
 [[package]]
 name = "hyperui-win32"
-version = "0.1.8"
+version = "0.1.9"
 dependencies = [
  "cc",
  "windows",

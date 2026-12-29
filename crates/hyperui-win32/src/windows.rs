@@ -1,11 +1,17 @@
 //! Top-level window enumeration, activation, and monitor geometry.
 
-use windows::Win32::Foundation::{BOOL, HWND, LPARAM, RECT, WPARAM};
+use std::path::PathBuf;
+
+use windows::core::PWSTR;
+use windows::Win32::Foundation::{CloseHandle, BOOL, HWND, LPARAM, RECT, WPARAM};
 use windows::Win32::Graphics::Dwm::{DwmGetWindowAttribute, DWMWA_CLOAKED};
 use windows::Win32::Graphics::Gdi::{
     GetMonitorInfoW, MonitorFromPoint, MONITORINFO, MONITOR_DEFAULTTOPRIMARY,
 };
-use windows::Win32::System::Threading::{AttachThreadInput, GetCurrentThreadId};
+use windows::Win32::System::Threading::{
+    AttachThreadInput, GetCurrentThreadId, OpenProcess, QueryFullProcessImageNameW,
+    PROCESS_NAME_WIN32, PROCESS_QUERY_LIMITED_INFORMATION,
+};
 use windows::Win32::UI::HiDpi::GetDpiForWindow;
 use windows::Win32::UI::Input::KeyboardAndMouse::SetFocus;
 use windows::Win32::UI::WindowsAndMessaging::{
@@ -34,6 +40,27 @@ pub struct MonitorMetrics {
     pub work_y: i32,
     pub work_width: i32,
     pub work_height: i32,
+}
+
+/// Resolve the full Win32 executable path (`C:\...\app.exe`) of a running process ID.
+pub fn process_image_path(pid: u32) -> Option<PathBuf> {
+    if pid == 0 {
+        return None;
+    }
+    unsafe {
+        let handle = OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, false, pid).ok()?;
+        let mut buf = [0u16; 1024];
+        let mut size = buf.len() as u32;
+        let ok =
+            QueryFullProcessImageNameW(handle, PROCESS_NAME_WIN32, PWSTR(buf.as_mut_ptr()), &mut size)
+                .is_ok();
+        let _ = CloseHandle(handle);
+        if ok && size > 0 {
+            Some(PathBuf::from(String::from_utf16_lossy(&buf[..size as usize])))
+        } else {
+            None
+        }
+    }
 }
 
 pub fn primary_monitor() -> MonitorMetrics {

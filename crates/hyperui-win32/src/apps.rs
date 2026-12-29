@@ -66,10 +66,21 @@ fn walk_shortcuts(dir: &Path, out: &mut BTreeMap<String, AppEntry>, depth: usize
 
 /// Launch a file, shortcut, or URL using the Windows shell without blocking the UI thread.
 pub fn launch_path(path: &Path) {
+    launch_path_with_args(path, "");
+}
+
+/// Launch an executable or shortcut with optional command-line arguments on a non-blocking STA thread.
+pub fn launch_path_with_args(path: &Path, args: &str) {
     let owned = path.to_path_buf();
+    let owned_args = args.to_string();
     std::thread::spawn(move || {
         let target = HSTRING::from(owned.as_os_str());
         let verb = HSTRING::from("open");
+        let params = if owned_args.is_empty() {
+            None
+        } else {
+            Some(HSTRING::from(owned_args.as_str()))
+        };
         unsafe {
             let _ = windows::Win32::System::Com::CoInitializeEx(
                 None,
@@ -79,11 +90,20 @@ pub fn launch_path(path: &Path) {
                 HWND::default(),
                 PCWSTR(verb.as_ptr()),
                 PCWSTR(target.as_ptr()),
-                PCWSTR::null(),
+                params
+                    .as_ref()
+                    .map(|p| PCWSTR(p.as_ptr()))
+                    .unwrap_or(PCWSTR::null()),
                 PCWSTR::null(),
                 SW_SHOWNORMAL,
             );
             windows::Win32::System::Com::CoUninitialize();
         }
     });
+}
+
+/// Reveal a shortcut or executable inside Windows File Explorer (`explorer.exe /select,"..."`).
+pub fn reveal_in_explorer(path: &Path) {
+    let arg = format!("/select,\"{}\"", path.display());
+    launch_path_with_args(Path::new("explorer.exe"), &arg);
 }

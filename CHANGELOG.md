@@ -1,5 +1,12 @@
 # Changelog
 
+## 0.1.9 — Liquid-Glass Wave Arch, Pinning & Context Menus, Obsidian-Cobalt Palette
+
+- **Sculpted liquid-glass wave bar & wavy panels**: Upgraded the bar to a flowing sinusoidal center wave arch (`WaveArch` / `liquid_wave_bar`) cradling 3D glass bubble orbs with icon-sampled bottom-rim refraction glows, floating hover tooltip pills, auto-scaled golden CPU sparkline, and organic S-curve wavy frosted-glass panels (`liquid_wavy_panel`).
+- **Taskbar & Start pinning + right-click context menus**: Added persistent `pinned_taskbar` and `pinned_start` configuration with first-run seeding, right-click dock context menus (`ActiveOverlay::DockMenu` with Focus, Open / Open new window, browser Incognito/InPrivate/Private shortcuts, Pin/Unpin, Open file location, and Close window), and right-click context menus + scrollable `ALL APPS` grid in Start.
+- **Refined obsidian-cobalt color palette**: Replaced heavy dark charcoal and clashing neon tones with airy obsidian-cobalt glass gradients, ice-tinted frosted cards, royal violet accents (`#7C5CFF` / `#8F6BFF`), champagne-amber gold (`#F2BE54`), and clean non-muddy Quick Settings status tiles.
+- **Zero-idle-CPU & GPU icon caching**: Sleeps the 60 Hz animation timer when springs settle, caches icon tints once at load time (`CachedIcon`), draws directly from the D2D GPU bitmap cache (`draw_cached_icon`), and fixes overlay-switch host window resizing in `--showcase` mode.
+
 ## 0.1.8 — Curved Liquid-Glass Bar, Redesigned Panels & Showcase Mode
 
 - **Curved floating liquid-glass bar**: Unified single capsule with a smooth raised center dock bump (`BarBump` / `liquid_bar`), circular glass dock orbs with golden Start glyph, active window halo rings, narrow-screen dock capping, recessed CPU sparkline and Now Playing wells, and a right-aligned date/time pill.
