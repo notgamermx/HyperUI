@@ -101,6 +101,12 @@ pub struct AppConfig {
     // User data
     pub todos: Vec<TodoItem>,
     pub stash: Vec<String>,
+    #[serde(default)]
+    pub pinned_taskbar: Vec<String>,
+    #[serde(default)]
+    pub pinned_start: Vec<String>,
+    #[serde(default)]
+    pub pins_initialized: bool,
 }
 
 impl Default for AppConfig {
@@ -136,6 +142,9 @@ impl Default for AppConfig {
                 },
             ],
             stash: vec!["Quick notes & snippets live here".to_string()],
+            pinned_taskbar: Vec::new(),
+            pinned_start: Vec::new(),
+            pins_initialized: false,
         }
     }
 }

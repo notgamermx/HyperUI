@@ -1,6 +1,7 @@
 //! Core HyperUI application state, interactive hit targets, and actions.
 
 use std::collections::HashMap;
+use std::path::{Path, PathBuf};
 use std::time::{Duration, Instant};
 
 use hyperui_anim::{Spring, SpringConfig};
@@ -26,6 +27,7 @@ pub enum ActiveOverlay {
     Clipboard,
     QuickSettings,
     Settings,
+    DockMenu,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -49,8 +51,8 @@ impl DashboardTab {
     pub fn label(self) -> &'static str {
         match self {
             Self::Stash => "Stash",
-            Self::Todo => "To do",
-            Self::Windows => "Windows",
+            Self::Todo => "To-do",
+            Self::Windows => "Notifications",
         }
     }
 }
@@ -102,6 +104,15 @@ pub enum UiAction {
     ActivateWindow(isize),
     CloseWindow(isize),
     LaunchApp(usize),
+    LaunchPath(PathBuf),
+    LaunchPathArgs {
+        path: PathBuf,
+        args: &'static str,
+    },
+    RevealPath(PathBuf),
+    TogglePinTaskbar(PathBuf),
+    TogglePinStart(PathBuf),
+    DismissStartContext,
     CopyClipboardItem(usize),
     Media(MediaCommand),
     ToggleFocusTimer,
@@ -147,6 +158,42 @@ pub struct HitTarget {
     pub action: UiAction,
 }
 
+#[derive(Debug, Clone)]
+pub struct CachedIcon {
+    pub bitmap: IconBitmap,
+    pub tint: Option<Rgba>,
+}
+
+#[derive(Debug, Clone)]
+pub struct DockContextInfo {
+    pub name: String,
+    pub path: Option<PathBuf>,
+    pub hwnd: Option<isize>,
+    pub app_idx: Option<usize>,
+    pub anchor_x: f32,
+}
+
+#[derive(Debug, Clone)]
+pub struct DockOrbTarget {
+    pub rect: Rect,
+    pub key: u64,
+    pub label: String,
+    pub hwnd: Option<isize>,
+    pub context: Option<DockContextInfo>,
+}
+
+#[derive(Debug, Clone)]
+pub struct StartCardTarget {
+    pub rect: Rect,
+    pub app_idx: usize,
+}
+
+#[derive(Debug, Clone)]
+pub struct StartContextMenu {
+    pub app_idx: usize,
+    pub anchor: Point,
+}
+
 pub struct AppState {
     pub trial_mode: bool,
     pub showcase_mode: bool,
@@ -172,14 +219,20 @@ pub struct AppState {
     pub bar_reveal: Spring,
     pub auto_hide_shown: bool,
     pub auto_hide_leave_at: Option<Instant>,
-    pub dock_hover_springs: HashMap<isize, Spring>,
+    pub dock_hover_springs: HashMap<u64, Spring>,
     pub hovered_dock_index: Option<usize>,
     pub visualizer_phase: f32,
 
-    /// Interactive control hit zones rebuilt every frame for drag/scroll/middle-click.
+    /// Interactive control hit zones rebuilt every frame for drag/scroll/middle-click/right-click.
     pub volume_slider_rects: Vec<Rect>,
     pub volume_scroll_rects: Vec<Rect>,
-    pub dock_window_rects: Vec<(Rect, isize)>,
+    pub dock_orb_targets: Vec<DockOrbTarget>,
+    pub dock_menu: Option<DockContextInfo>,
+    pub start_card_targets: Vec<StartCardTarget>,
+    pub start_context_menu: Option<StartContextMenu>,
+    pub start_scroll_rect: Option<Rect>,
+    pub start_scroll: f32,
+    pub start_max_scroll: f32,
     pub dragging_volume_rect: Option<Rect>,
     pub brightness_slider_rect: Option<Rect>,
     pub dragging_brightness_rect: Option<Rect>,
@@ -189,8 +242,10 @@ pub struct AppState {
 
     pub windows: Vec<AppWindow>,
     pub apps: Vec<AppEntry>,
-    pub window_icons: HashMap<isize, Option<IconBitmap>>,
-    pub app_icons: HashMap<usize, Option<IconBitmap>>,
+    pub window_icons: HashMap<isize, Option<CachedIcon>>,
+    pub app_icons: HashMap<usize, Option<CachedIcon>>,
+    pub path_icons: HashMap<PathBuf, Option<CachedIcon>>,
+    pub pid_paths: HashMap<u32, Option<PathBuf>>,
     pub telemetry: TelemetrySnapshot,
     pub cpu_history: Vec<f32>,
     pub audio: AudioState,
@@ -264,7 +319,7 @@ impl AppState {
             if showcase_mode {
                 (
                     AudioState {
-                        volume_percent: 65,
+                        volume_percent: 72,
                         muted: false,
                     },
                     RadioStatus {
@@ -330,7 +385,13 @@ impl AppState {
             visualizer_phase: 0.0,
             volume_slider_rects: Vec::new(),
             volume_scroll_rects: Vec::new(),
-            dock_window_rects: Vec::new(),
+            dock_orb_targets: Vec::new(),
+            dock_menu: None,
+            start_card_targets: Vec::new(),
+            start_context_menu: None,
+            start_scroll_rect: None,
+            start_scroll: 0.0,
+            start_max_scroll: 0.0,
             dragging_volume_rect: None,
             brightness_slider_rect: None,
             dragging_brightness_rect: None,
@@ -340,6 +401,8 @@ impl AppState {
             apps: Vec::new(),
             window_icons: HashMap::new(),
             app_icons: HashMap::new(),
+            path_icons: HashMap::new(),
+            pid_paths: HashMap::new(),
             telemetry: TelemetrySnapshot::default(),
             cpu_history: vec![
                 18.0, 22.0, 20.0, 26.0, 24.0, 31.0, 28.0, 25.0, 34.0, 29.0, 26.0, 22.0, 28.0, 32.0,
@@ -436,26 +499,155 @@ impl AppState {
         self.palette = build_palette(&self.config, self.system_dark, self.wallpaper_accent);
     }
 
-    pub fn ensure_window_icon(&mut self, hwnd: isize) -> Option<&IconBitmap> {
+    pub fn ensure_window_icon(&mut self, hwnd: isize) -> Option<&CachedIcon> {
         if !self.window_icons.contains_key(&hwnd) {
             if self.window_icons.len() > 64 {
                 self.window_icons.clear();
             }
-            let icon = hyperui_win32::native::extract_window_icon(hwnd, 48);
-            self.window_icons.insert(hwnd, icon);
+            let cached = hyperui_win32::native::extract_window_icon(hwnd, 48).map(|bitmap| {
+                let tint = sample_icon_tint(&bitmap.bgra);
+                CachedIcon { bitmap, tint }
+            });
+            self.window_icons.insert(hwnd, cached);
         }
         self.window_icons.get(&hwnd).and_then(|o| o.as_ref())
     }
 
-    pub fn ensure_app_icon(&mut self, idx: usize) -> Option<&IconBitmap> {
+    pub fn ensure_app_icon(&mut self, idx: usize) -> Option<&CachedIcon> {
         if !self.app_icons.contains_key(&idx) {
-            let icon = self
+            let cached = self
                 .apps
                 .get(idx)
-                .and_then(|a| hyperui_win32::native::extract_path_icon(&a.path, 48));
-            self.app_icons.insert(idx, icon);
+                .and_then(|a| hyperui_win32::native::extract_path_icon(&a.path, 48))
+                .map(|bitmap| {
+                    let tint = sample_icon_tint(&bitmap.bgra);
+                    CachedIcon { bitmap, tint }
+                });
+            self.app_icons.insert(idx, cached);
         }
         self.app_icons.get(&idx).and_then(|o| o.as_ref())
+    }
+
+    pub fn ensure_path_icon(&mut self, path: &Path) -> Option<&CachedIcon> {
+        if !self.path_icons.contains_key(path) {
+            if self.path_icons.len() > 64 {
+                self.path_icons.clear();
+            }
+            let cached = hyperui_win32::native::extract_path_icon(path, 48).map(|bitmap| {
+                let tint = sample_icon_tint(&bitmap.bgra);
+                CachedIcon { bitmap, tint }
+            });
+            self.path_icons.insert(path.to_path_buf(), cached);
+        }
+        self.path_icons.get(path).and_then(|o| o.as_ref())
+    }
+
+    pub fn window_exe_path(&mut self, pid: u32) -> Option<PathBuf> {
+        if !self.pid_paths.contains_key(&pid) {
+            if self.pid_paths.len() > 128 {
+                self.pid_paths.clear();
+            }
+            let path = hyperui_win32::windows::process_image_path(pid);
+            self.pid_paths.insert(pid, path);
+        }
+        self.pid_paths.get(&pid).and_then(|p| p.clone())
+    }
+
+    /// Prune stale icon and PID caches when windows close.
+    pub fn prune_window_caches(&mut self) {
+        self.window_icons
+            .retain(|hwnd, _| self.windows.iter().any(|w| w.hwnd == *hwnd));
+        self.pid_paths
+            .retain(|pid, _| self.windows.iter().any(|w| w.pid == *pid));
+    }
+
+    /// Seed default Start and Taskbar pins on first run from installed Start Menu apps.
+    pub fn init_default_pins(&mut self) {
+        if self.config.pins_initialized {
+            return;
+        }
+        const START_KEYWORDS: [&str; 8] = [
+            "file explorer",
+            "explorer",
+            "chrome",
+            "brave",
+            "edge",
+            "notepad",
+            "calculator",
+            "terminal",
+        ];
+        const TASKBAR_KEYWORDS: [&str; 4] = ["snipping", "brave", "chrome", "edge"];
+
+        for kw in START_KEYWORDS {
+            if self.config.pinned_start.len() >= 6 {
+                break;
+            }
+            if let Some(app) = self
+                .apps
+                .iter()
+                .find(|a| a.name.to_ascii_lowercase().contains(kw))
+            {
+                let s = app.path.to_string_lossy().to_string();
+                if !self.is_pinned_start(&app.path) {
+                    self.config.pinned_start.push(s);
+                }
+            }
+        }
+        for app in &self.apps {
+            if self.config.pinned_start.len() >= 6 {
+                break;
+            }
+            if !self.is_pinned_start(&app.path) {
+                self.config
+                    .pinned_start
+                    .push(app.path.to_string_lossy().to_string());
+            }
+        }
+        for kw in TASKBAR_KEYWORDS {
+            if self.config.pinned_taskbar.len() >= 3 {
+                break;
+            }
+            if let Some(app) = self
+                .apps
+                .iter()
+                .find(|a| a.name.to_ascii_lowercase().contains(kw))
+            {
+                let s = app.path.to_string_lossy().to_string();
+                if !self.is_pinned_taskbar(&app.path) {
+                    self.config.pinned_taskbar.push(s);
+                }
+            }
+        }
+        self.config.pins_initialized = true;
+        if !self.showcase_mode {
+            self.config.save();
+        }
+    }
+
+    pub fn is_pinned_taskbar(&self, path: &Path) -> bool {
+        self.config
+            .pinned_taskbar
+            .iter()
+            .any(|p| paths_match_app(Path::new(p), path))
+    }
+
+    pub fn is_pinned_start(&self, path: &Path) -> bool {
+        self.config
+            .pinned_start
+            .iter()
+            .any(|p| paths_match_app(Path::new(p), path))
+    }
+
+    pub fn open_dock_context_menu(&mut self, info: DockContextInfo) {
+        self.dock_menu = Some(info);
+        self.overlay = ActiveOverlay::DockMenu;
+        self.rendered_overlay = ActiveOverlay::DockMenu;
+        if self.config.overlay_animations {
+            self.overlay_anim.snap(0.35);
+            self.overlay_anim.set_target(1.0);
+        } else {
+            self.overlay_anim.snap(1.0);
+        }
     }
 
     pub fn set_overlay(&mut self, next: ActiveOverlay) {
@@ -496,6 +688,13 @@ impl AppState {
 
         if self.overlay == ActiveOverlay::Start {
             self.search_query.clear();
+            self.start_context_menu = None;
+            self.start_scroll = 0.0;
+        } else {
+            self.start_context_menu = None;
+        }
+        if self.overlay != ActiveOverlay::DockMenu {
+            self.dock_menu = None;
         }
         if self.overlay != ActiveOverlay::Home {
             self.todo_input_active = false;
@@ -551,49 +750,64 @@ impl AppState {
         true
     }
 
-    pub fn dock_hover_level(&self, hwnd: isize) -> f32 {
+    pub fn dock_hover_level(&self, key: u64) -> f32 {
         if !self.config.dock_magnification {
             return 0.0;
         }
         self.dock_hover_springs
-            .get(&hwnd)
+            .get(&key)
             .map(|s| s.value().clamp(0.0, 1.35))
             .unwrap_or(0.0)
     }
 
-    pub fn update_dock_hover_targets(&mut self) {
+    pub fn update_dock_hover_targets(&mut self) -> bool {
         if !self.config.dock_magnification {
-            self.hovered_dock_index = None;
-            return;
+            let changed = self.hovered_dock_index.take().is_some();
+            return changed;
         }
-        // Identify which dock icon index (if any) is currently hovered.
         let mut hovered_idx = None;
-        for (i, (rect, _)) in self.dock_window_rects.iter().enumerate() {
-            if rect.contains(self.cursor) {
+        for (i, orb) in self.dock_orb_targets.iter().enumerate() {
+            if orb.rect.contains(self.cursor) {
                 hovered_idx = Some(i);
                 break;
             }
         }
+        let changed = self.hovered_dock_index != hovered_idx;
         self.hovered_dock_index = hovered_idx;
 
-        // Prune stale springs for closed windows.
-        let active_hwnds: Vec<isize> = self.dock_window_rects.iter().map(|(_, h)| *h).collect();
         self.dock_hover_springs
-            .retain(|k, _| active_hwnds.contains(k));
+            .retain(|k, _| self.dock_orb_targets.iter().any(|o| o.key == *k));
 
-        for (i, (_, hwnd)) in self.dock_window_rects.iter().enumerate() {
+        for (i, orb) in self.dock_orb_targets.iter().enumerate() {
             let target = match hovered_idx {
                 Some(h) if h == i => 1.0,
-                Some(h) if h.abs_diff(i) == 1 => 0.38,
-                Some(h) if h.abs_diff(i) == 2 => 0.12,
+                Some(h) if h.abs_diff(i) == 1 => 0.42,
+                Some(h) if h.abs_diff(i) == 2 => 0.14,
                 _ => 0.0,
             };
             let spring = self
                 .dock_hover_springs
-                .entry(*hwnd)
+                .entry(orb.key)
                 .or_insert_with(|| Spring::new(0.0, SpringConfig::bouncy()));
             spring.set_target(target);
         }
+        changed
+    }
+
+    /// Whether the 60 Hz animation loop needs to keep ticking.
+    pub fn has_active_animations(&self) -> bool {
+        if self.showcase_mode
+            || self.focus_alert_until.is_some()
+            || (self.rendered_overlay == ActiveOverlay::Home && self.media.is_playing)
+            || !self.overlay_anim.is_settled()
+            || !self.pill_expand.is_settled()
+            || !self.dash_tab_spring.is_settled()
+            || !self.settings_tab_spring.is_settled()
+            || !self.bar_reveal.is_settled()
+        {
+            return true;
+        }
+        self.dock_hover_springs.values().any(|s| !s.is_settled())
     }
 
     fn step_showcase(&mut self, dt: f32) -> (bool, bool) {
@@ -629,12 +843,12 @@ impl AppState {
             ActiveOverlay::None
         };
         if self.overlay != target_overlay {
-            let was_none = self.rendered_overlay == ActiveOverlay::None;
+            let prev_rendered = self.rendered_overlay;
             self.set_overlay(target_overlay);
-            if target_overlay != ActiveOverlay::None
-                && (was_none || self.rendered_overlay != target_overlay)
-            {
+            if target_overlay != ActiveOverlay::None {
                 self.rendered_overlay = target_overlay;
+            }
+            if self.rendered_overlay != prev_rendered {
                 needs_resize = true;
             }
             dirty = true;
@@ -642,7 +856,7 @@ impl AppState {
 
         // Reset dock hover targets outside the dock sweep window.
         if t < 3.5 {
-            let n = self.dock_window_rects.len();
+            let n = self.dock_orb_targets.len();
             if n > 0 {
                 let sweep = ((t / 3.5) * (n as f32 + 1.0)).floor() as isize;
                 let hovered_idx = if sweep >= 0 && (sweep as usize) < n {
@@ -651,20 +865,18 @@ impl AppState {
                     None
                 };
                 self.hovered_dock_index = hovered_idx;
-                let active_hwnds: Vec<isize> =
-                    self.dock_window_rects.iter().map(|(_, h)| *h).collect();
                 self.dock_hover_springs
-                    .retain(|k, _| active_hwnds.contains(k));
-                for (i, (_, hwnd)) in self.dock_window_rects.iter().enumerate() {
+                    .retain(|k, _| self.dock_orb_targets.iter().any(|o| o.key == *k));
+                for (i, orb) in self.dock_orb_targets.iter().enumerate() {
                     let target = match hovered_idx {
                         Some(h) if h == i => 1.0,
-                        Some(h) if h.abs_diff(i) == 1 => 0.38,
-                        Some(h) if h.abs_diff(i) == 2 => 0.12,
+                        Some(h) if h.abs_diff(i) == 1 => 0.42,
+                        Some(h) if h.abs_diff(i) == 2 => 0.14,
                         _ => 0.0,
                     };
                     let spring = self
                         .dock_hover_springs
-                        .entry(*hwnd)
+                        .entry(orb.key)
                         .or_insert_with(|| Spring::new(0.0, SpringConfig::bouncy()));
                     spring.set_target(target);
                 }
@@ -691,10 +903,10 @@ impl AppState {
 
         // Home: cycle Dashboard tabs smoothly.
         if (8.5..14.0).contains(&t) {
-            let desired_tab = if t < 10.5 {
-                DashboardTab::Todo
-            } else if t < 12.2 {
+            let desired_tab = if t < 10.4 {
                 DashboardTab::Stash
+            } else if t < 12.2 {
+                DashboardTab::Todo
             } else {
                 DashboardTab::Windows
             };
@@ -849,13 +1061,66 @@ impl AppState {
             UiAction::CloseWindow(hwnd) => {
                 hyperui_win32::windows::close_window(hwnd);
                 self.windows.retain(|w| w.hwnd != hwnd);
-                self.dock_hover_springs.remove(&hwnd);
+                self.window_icons.remove(&hwnd);
+                self.dock_hover_springs.remove(&(hwnd as u64));
+                if self.overlay == ActiveOverlay::DockMenu {
+                    self.set_overlay(ActiveOverlay::None);
+                }
             }
             UiAction::LaunchApp(idx) => {
                 if let Some(app) = self.apps.get(idx) {
                     hyperui_win32::apps::launch_path(&app.path);
                     self.set_overlay(ActiveOverlay::None);
                 }
+            }
+            UiAction::LaunchPath(path) => {
+                hyperui_win32::apps::launch_path(&path);
+                self.set_overlay(ActiveOverlay::None);
+            }
+            UiAction::LaunchPathArgs { path, args } => {
+                hyperui_win32::apps::launch_path_with_args(&path, args);
+                self.set_overlay(ActiveOverlay::None);
+            }
+            UiAction::RevealPath(path) => {
+                hyperui_win32::apps::reveal_in_explorer(&path);
+                self.set_overlay(ActiveOverlay::None);
+            }
+            UiAction::TogglePinTaskbar(path) => {
+                if self.is_pinned_taskbar(&path) {
+                    self.config
+                        .pinned_taskbar
+                        .retain(|p| !paths_match_app(Path::new(p), &path));
+                } else {
+                    self.config
+                        .pinned_taskbar
+                        .push(path.to_string_lossy().to_string());
+                }
+                self.config.pins_initialized = true;
+                self.config.save();
+                self.start_context_menu = None;
+                if self.overlay == ActiveOverlay::DockMenu {
+                    self.set_overlay(ActiveOverlay::None);
+                }
+            }
+            UiAction::TogglePinStart(path) => {
+                if self.is_pinned_start(&path) {
+                    self.config
+                        .pinned_start
+                        .retain(|p| !paths_match_app(Path::new(p), &path));
+                } else {
+                    self.config
+                        .pinned_start
+                        .push(path.to_string_lossy().to_string());
+                }
+                self.config.pins_initialized = true;
+                self.config.save();
+                self.start_context_menu = None;
+                if self.overlay == ActiveOverlay::DockMenu {
+                    self.set_overlay(ActiveOverlay::None);
+                }
+            }
+            UiAction::DismissStartContext => {
+                self.start_context_menu = None;
             }
             UiAction::CopyClipboardItem(idx) => {
                 if let Some(item) = self.clipboard_history.get(idx).cloned() {
@@ -1064,10 +1329,16 @@ impl AppState {
             UiAction::ResetDefaults => {
                 let todos = self.config.todos.clone();
                 let stash = self.config.stash.clone();
+                let pinned_taskbar = self.config.pinned_taskbar.clone();
+                let pinned_start = self.config.pinned_start.clone();
+                let pins_initialized = self.config.pins_initialized;
                 let startup = self.config.launch_on_startup;
                 self.config = AppConfig {
                     todos,
                     stash,
+                    pinned_taskbar,
+                    pinned_start,
+                    pins_initialized,
                     launch_on_startup: startup,
                     ..AppConfig::default()
                 };
@@ -1131,4 +1402,88 @@ fn build_palette(
         }
     }
     palette
+}
+
+pub fn paths_match_app(a: &Path, b: &Path) -> bool {
+    if a == b {
+        return true;
+    }
+    let sa = a
+        .file_stem()
+        .and_then(|s| s.to_str())
+        .unwrap_or("")
+        .to_ascii_lowercase();
+    let sb = b
+        .file_stem()
+        .and_then(|s| s.to_str())
+        .unwrap_or("")
+        .to_ascii_lowercase();
+    if sa.is_empty() || sb.is_empty() {
+        return false;
+    }
+    if sa == sb {
+        return true;
+    }
+    // Common shortcut-to-exe stem aliases (e.g. "Google Chrome.lnk" <-> "chrome.exe", "Microsoft Edge.lnk" <-> "msedge.exe")
+    let norm = |s: &str| -> &'static str {
+        if s.contains("chrome") {
+            "chrome"
+        } else if s.contains("msedge") || s == "microsoft edge" {
+            "msedge"
+        } else if s.contains("brave") {
+            "brave"
+        } else if s.contains("firefox") {
+            "firefox"
+        } else if s.contains("explorer") {
+            "explorer"
+        } else if s.contains("windowsterminal") || s == "terminal" || s == "windows terminal" {
+            "wt"
+        } else if s.contains("snippingtool") || s.contains("screen sketch") || s.contains("snipping")
+        {
+            "snipping"
+        } else if s == "visual studio code" || s == "code" {
+            "code"
+        } else {
+            ""
+        }
+    };
+    let na = norm(&sa);
+    !na.is_empty() && na == norm(&sb)
+}
+
+/// Sample the dominant vivid colour from a premultiplied BGRA32 icon bitmap once at load time.
+fn sample_icon_tint(bgra: &[u8]) -> Option<Rgba> {
+    let pixels = bgra.len() / 4;
+    if pixels == 0 {
+        return None;
+    }
+    let stride = (pixels / 64).max(1);
+    let (mut sr, mut sg, mut sb, mut weight) = (0.0f32, 0.0f32, 0.0f32, 0.0f32);
+    let mut idx = 0usize;
+    while idx < pixels {
+        let off = idx * 4;
+        let a = bgra[off + 3] as f32;
+        if a > 96.0 {
+            let inv = 255.0 / a;
+            let b = (bgra[off] as f32 * inv).min(255.0);
+            let g = (bgra[off + 1] as f32 * inv).min(255.0);
+            let r = (bgra[off + 2] as f32 * inv).min(255.0);
+            let max_c = r.max(g).max(b);
+            let min_c = r.min(g).min(b);
+            let sat = max_c - min_c;
+            if sat > 36.0 && max_c > 60.0 {
+                let w = sat / 255.0;
+                sr += (r / 255.0) * w;
+                sg += (g / 255.0) * w;
+                sb += (b / 255.0) * w;
+                weight += w;
+            }
+        }
+        idx += stride;
+    }
+    if weight > 0.25 {
+        Some(Rgba::new(sr / weight, sg / weight, sb / weight, 1.0))
+    } else {
+        None
+    }
 }
