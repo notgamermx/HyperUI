@@ -23,9 +23,14 @@ pub fn load_app_icon() -> HICON {
         if let Ok(hinst) = GetModuleHandleW(None) {
             let cx = GetSystemMetrics(SM_CXICON).max(32);
             let cy = GetSystemMetrics(SM_CYICON).max(32);
-            if let Ok(handle) =
-                LoadImageW(hinst, PCWSTR(1 as *const u16), IMAGE_ICON, cx, cy, LR_SHARED)
-            {
+            if let Ok(handle) = LoadImageW(
+                hinst,
+                PCWSTR(1 as *const u16),
+                IMAGE_ICON,
+                cx,
+                cy,
+                LR_SHARED,
+            ) {
                 if !handle.is_invalid() {
                     return HICON(handle.0);
                 }
@@ -42,9 +47,14 @@ pub fn load_app_icon_small() -> HICON {
         if let Ok(hinst) = GetModuleHandleW(None) {
             let cx = GetSystemMetrics(SM_CXSMICON).max(16);
             let cy = GetSystemMetrics(SM_CYSMICON).max(16);
-            if let Ok(handle) =
-                LoadImageW(hinst, PCWSTR(1 as *const u16), IMAGE_ICON, cx, cy, LR_SHARED)
-            {
+            if let Ok(handle) = LoadImageW(
+                hinst,
+                PCWSTR(1 as *const u16),
+                IMAGE_ICON,
+                cx,
+                cy,
+                LR_SHARED,
+            ) {
                 if !handle.is_invalid() {
                     return HICON(handle.0);
                 }

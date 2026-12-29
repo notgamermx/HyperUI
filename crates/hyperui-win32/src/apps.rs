@@ -64,18 +64,26 @@ fn walk_shortcuts(dir: &Path, out: &mut BTreeMap<String, AppEntry>, depth: usize
     }
 }
 
-/// Launch a file, shortcut, or URL using the Windows shell.
+/// Launch a file, shortcut, or URL using the Windows shell without blocking the UI thread.
 pub fn launch_path(path: &Path) {
-    let target = HSTRING::from(path.as_os_str());
-    let verb = HSTRING::from("open");
-    unsafe {
-        ShellExecuteW(
-            HWND::default(),
-            PCWSTR(verb.as_ptr()),
-            PCWSTR(target.as_ptr()),
-            PCWSTR::null(),
-            PCWSTR::null(),
-            SW_SHOWNORMAL,
-        );
-    }
+    let owned = path.to_path_buf();
+    std::thread::spawn(move || {
+        let target = HSTRING::from(owned.as_os_str());
+        let verb = HSTRING::from("open");
+        unsafe {
+            let _ = windows::Win32::System::Com::CoInitializeEx(
+                None,
+                windows::Win32::System::Com::COINIT_APARTMENTTHREADED,
+            );
+            ShellExecuteW(
+                HWND::default(),
+                PCWSTR(verb.as_ptr()),
+                PCWSTR(target.as_ptr()),
+                PCWSTR::null(),
+                PCWSTR::null(),
+                SW_SHOWNORMAL,
+            );
+            windows::Win32::System::Com::CoUninitialize();
+        }
+    });
 }

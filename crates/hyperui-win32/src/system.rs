@@ -139,17 +139,22 @@ pub fn set_brightness_percent_async(percent: u8) {
 
 /// Open a Windows Settings URI (`ms-settings:network-wifi`, `ms-settings:bluetooth`, `ms-settings:`, etc.) or executable.
 pub fn open_uri(uri: &str) {
-    let wide = HSTRING::from(uri);
-    unsafe {
-        let _ = ShellExecuteW(
-            HWND::default(),
-            w!("open"),
-            PCWSTR(wide.as_ptr()),
-            PCWSTR::null(),
-            PCWSTR::null(),
-            SW_SHOWNORMAL,
-        );
-    }
+    let owned = uri.to_string();
+    std::thread::spawn(move || {
+        let wide = HSTRING::from(owned.as_str());
+        unsafe {
+            let _ = CoInitializeEx(None, windows::Win32::System::Com::COINIT_APARTMENTTHREADED);
+            let _ = ShellExecuteW(
+                HWND::default(),
+                w!("open"),
+                PCWSTR(wide.as_ptr()),
+                PCWSTR::null(),
+                PCWSTR::null(),
+                SW_SHOWNORMAL,
+            );
+            windows::Win32::System::Com::CoUninitialize();
+        }
+    });
 }
 
 /// Put the PC to sleep.
