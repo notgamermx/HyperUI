@@ -30,35 +30,27 @@ pub enum ActiveOverlay {
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum DashboardTab {
-    Dashboard,
-    Media,
-    Performance,
-    Workspaces,
+    Stash,
+    Todo,
+    Windows,
 }
 
 impl DashboardTab {
-    pub const ALL: [Self; 4] = [
-        Self::Dashboard,
-        Self::Media,
-        Self::Performance,
-        Self::Workspaces,
-    ];
+    pub const ALL: [Self; 3] = [Self::Stash, Self::Todo, Self::Windows];
 
     pub fn index(self) -> usize {
         match self {
-            Self::Dashboard => 0,
-            Self::Media => 1,
-            Self::Performance => 2,
-            Self::Workspaces => 3,
+            Self::Stash => 0,
+            Self::Todo => 1,
+            Self::Windows => 2,
         }
     }
 
     pub fn label(self) -> &'static str {
         match self {
-            Self::Dashboard => "Dashboard",
-            Self::Media => "Media",
-            Self::Performance => "Performance",
-            Self::Workspaces => "Workspaces",
+            Self::Stash => "Stash",
+            Self::Todo => "To do",
+            Self::Windows => "Windows",
         }
     }
 }
@@ -116,6 +108,7 @@ pub enum UiAction {
     ResetFocusTimer,
     DismissFocusAlert,
     AdjustFocusMinutes(i32),
+    SetFocusMinutes(u32),
     ToggleTodo(usize),
     FocusTodoInput,
     AddTodo,
@@ -157,6 +150,9 @@ pub struct HitTarget {
 
 pub struct AppState {
     pub trial_mode: bool,
+    pub showcase_mode: bool,
+    pub showcase_elapsed: f32,
+    showcase_saved_theme: ThemeMode,
     pub taskbar_restored: bool,
     pub username: String,
     pub user_initial: String,
@@ -225,9 +221,30 @@ pub struct AppState {
 }
 
 impl AppState {
-    pub fn new(trial_mode: bool) -> Self {
+    pub fn new(trial_mode: bool, showcase_mode: bool) -> Self {
         let mut config = AppConfig::load();
         config.launch_on_startup = hyperui_win32::startup::is_startup_enabled();
+        if showcase_mode {
+            config.overlay_animations = true;
+            config.dock_magnification = true;
+            if config.todos.is_empty() {
+                config.todos = vec![
+                    TodoItem {
+                        text: "Design review - Small room".to_string(),
+                        done: false,
+                    },
+                    TodoItem {
+                        text: "Finalize liquid-glass bar".to_string(),
+                        done: false,
+                    },
+                    TodoItem {
+                        text: "Record HyperUI showcase".to_string(),
+                        done: true,
+                    },
+                ];
+            }
+        }
+        let showcase_saved_theme = config.theme;
         let system_dark = hyperui_win32::audio::system_prefers_dark();
         let wallpaper_accent = hyperui_win32::native::sample_wallpaper_rgb(32, 18)
             .map(|rgb| extract_accent_from_rgb(&rgb));
@@ -244,8 +261,53 @@ impl AppState {
             .to_uppercase()
             .to_string();
 
+        let (audio, radios, brightness_percent, media, media_pos_ms, clipboard_history) =
+            if showcase_mode {
+                (
+                    AudioState {
+                        volume_percent: 65,
+                        muted: false,
+                    },
+                    RadioStatus {
+                        wifi_available: true,
+                        wifi_on: true,
+                        bluetooth_available: true,
+                        bluetooth_on: true,
+                    },
+                    Some(72),
+                    MediaInfo {
+                        title: "Northern Lights".to_string(),
+                        artist: "The Quiet Hours".to_string(),
+                        is_playing: true,
+                        has_session: true,
+                        position_ms: 83_000,
+                        duration_ms: 214_000,
+                        start_ticks: 0,
+                    },
+                    83_000.0,
+                    vec![
+                        "482 913 - Code from Messages".to_string(),
+                        "Meet at the north entrance, 13:00".to_string(),
+                        "cargo build --release --workspace".to_string(),
+                        "rust-lang.org/learn".to_string(),
+                    ],
+                )
+            } else {
+                (
+                    AudioState::default(),
+                    RadioStatus::default(),
+                    None,
+                    MediaInfo::default(),
+                    0.0,
+                    Vec::new(),
+                )
+            };
+
         Self {
             trial_mode,
+            showcase_mode,
+            showcase_elapsed: 0.0,
+            showcase_saved_theme,
             taskbar_restored: trial_mode,
             username,
             user_initial,
@@ -255,7 +317,7 @@ impl AppState {
             wallpaper_accent,
             overlay: ActiveOverlay::None,
             rendered_overlay: ActiveOverlay::None,
-            dashboard_tab: DashboardTab::Dashboard,
+            dashboard_tab: DashboardTab::Todo,
             settings_tab: SettingsTab::General,
             overlay_anim: Spring::new(0.0, SpringConfig::pill()),
             pill_expand: Spring::new(0.0, SpringConfig::pill()),
@@ -281,20 +343,20 @@ impl AppState {
             app_icons: HashMap::new(),
             telemetry: TelemetrySnapshot::default(),
             cpu_history: vec![
-                18.0, 22.0, 20.0, 26.0, 24.0, 31.0, 28.0, 25.0, 34.0, 29.0, 26.0, 22.0, 28.0,
-                32.0, 27.0, 24.0, 26.0, 25.0,
+                18.0, 22.0, 20.0, 26.0, 24.0, 31.0, 28.0, 25.0, 34.0, 29.0, 26.0, 22.0, 28.0, 32.0,
+                27.0, 24.0, 26.0, 25.0,
             ],
-            audio: AudioState::default(),
-            radios: RadioStatus::default(),
-            brightness_percent: None,
-            media: MediaInfo::default(),
-            media_pos_ms: 0.0,
+            audio,
+            radios,
+            brightness_percent,
+            media,
+            media_pos_ms,
             media_art: None,
             media_art_key: String::new(),
             search_query: String::new(),
             todo_input: String::new(),
             todo_input_active: false,
-            clipboard_history: Vec::new(),
+            clipboard_history,
             switcher_index: 0,
             switcher_thumb_slots: Vec::new(),
             focus_running: false,
@@ -535,9 +597,160 @@ impl AppState {
         }
     }
 
+    fn step_showcase(&mut self, dt: f32) -> (bool, bool) {
+        let prev_t = self.showcase_elapsed;
+        let t = (prev_t + dt) % 22.0;
+        self.showcase_elapsed = t;
+
+        let mut dirty = true;
+        let mut needs_resize = false;
+
+        // Keep telemetry sparkline gently alive without calling OS samplers.
+        let prev_sample_slot = (prev_t * 2.0).floor() as i32;
+        let curr_sample_slot = (t * 2.0).floor() as i32;
+        let cpu = 12.0 + 14.0 * ((t * 0.9).sin() * 0.5 + 0.5);
+        self.telemetry.cpu_percent = cpu;
+        if curr_sample_slot != prev_sample_slot {
+            self.push_cpu_sample(cpu);
+        }
+
+        // Keep visualizer running continuously in showcase mode.
+        self.visualizer_phase = (self.visualizer_phase + dt * 4.2) % std::f32::consts::TAU;
+
+        // Choreographed overlay transition helper (triggers host resize when opening).
+        let target_overlay = if t < 3.5 {
+            ActiveOverlay::None
+        } else if t < 8.5 {
+            ActiveOverlay::QuickSettings
+        } else if t < 14.0 {
+            ActiveOverlay::Home
+        } else if t < 18.5 {
+            ActiveOverlay::Start
+        } else {
+            ActiveOverlay::None
+        };
+        if self.overlay != target_overlay {
+            let was_none = self.rendered_overlay == ActiveOverlay::None;
+            self.set_overlay(target_overlay);
+            if target_overlay != ActiveOverlay::None
+                && (was_none || self.rendered_overlay != target_overlay)
+            {
+                self.rendered_overlay = target_overlay;
+                needs_resize = true;
+            }
+            dirty = true;
+        }
+
+        // Reset dock hover targets outside the dock sweep window.
+        if t < 3.5 {
+            let n = self.dock_window_rects.len();
+            if n > 0 {
+                let sweep = ((t / 3.5) * (n as f32 + 1.0)).floor() as isize;
+                let hovered_idx = if sweep >= 0 && (sweep as usize) < n {
+                    Some(sweep as usize)
+                } else {
+                    None
+                };
+                self.hovered_dock_index = hovered_idx;
+                let active_hwnds: Vec<isize> =
+                    self.dock_window_rects.iter().map(|(_, h)| *h).collect();
+                self.dock_hover_springs
+                    .retain(|k, _| active_hwnds.contains(k));
+                for (i, (_, hwnd)) in self.dock_window_rects.iter().enumerate() {
+                    let target = match hovered_idx {
+                        Some(h) if h == i => 1.0,
+                        Some(h) if h.abs_diff(i) == 1 => 0.38,
+                        Some(h) if h.abs_diff(i) == 2 => 0.12,
+                        _ => 0.0,
+                    };
+                    let spring = self
+                        .dock_hover_springs
+                        .entry(*hwnd)
+                        .or_insert_with(|| Spring::new(0.0, SpringConfig::bouncy()));
+                    spring.set_target(target);
+                }
+            }
+        } else if self.hovered_dock_index.is_some() {
+            self.hovered_dock_index = None;
+            for spring in self.dock_hover_springs.values_mut() {
+                spring.set_target(0.0);
+            }
+        }
+
+        // Quick Settings: smoothly animate brightness and volume sliders (in-memory only).
+        if (3.5..8.5).contains(&t) {
+            let phase = (t - 3.5) / 5.0;
+            let bri = 72.0 + 16.5 * (phase * std::f32::consts::TAU).sin();
+            let vol = 65.0 + 18.0 * (phase * std::f32::consts::TAU - 0.8).sin();
+            self.brightness_percent = Some(bri.clamp(55.0, 88.0).round() as u8);
+            self.audio.volume_percent = vol.clamp(42.0, 78.0).round() as u8;
+            self.audio.muted = false;
+        } else if t >= 8.5 && t < 8.7 {
+            self.brightness_percent = Some(72);
+            self.audio.volume_percent = 65;
+        }
+
+        // Home: cycle Dashboard tabs smoothly.
+        if (8.5..14.0).contains(&t) {
+            let desired_tab = if t < 10.5 {
+                DashboardTab::Todo
+            } else if t < 12.2 {
+                DashboardTab::Stash
+            } else {
+                DashboardTab::Windows
+            };
+            if self.dashboard_tab != desired_tab {
+                self.dashboard_tab = desired_tab;
+                self.dash_tab_spring.set_target(desired_tab.index() as f32);
+            }
+        }
+
+        // Start: type "24 * 12" character by character from 15.5..18.0s.
+        if (14.0..18.5).contains(&t) {
+            let demo_query = "24 * 12";
+            let chars = if t < 15.5 {
+                0
+            } else {
+                let frac = ((t - 15.5) / 2.2).clamp(0.0, 1.0);
+                (frac * demo_query.len() as f32).round() as usize
+            };
+            let next_q: String = demo_query.chars().take(chars).collect();
+            if self.search_query != next_q {
+                self.search_query = next_q;
+            }
+        } else if !self.search_query.is_empty() {
+            self.search_query.clear();
+        }
+
+        // Theme preview: Light from 18.5..19.7s, then restore saved theme (no disk save).
+        let desired_theme = if (18.5..19.7).contains(&t) {
+            ThemeMode::Light
+        } else {
+            self.showcase_saved_theme
+        };
+        if self.config.theme != desired_theme {
+            self.config.theme = desired_theme;
+            self.refresh_palette();
+            dirty = true;
+        }
+
+        // Loop media playback position cleanly.
+        if self.media.duration_ms > 0 && self.media_pos_ms >= self.media.duration_ms as f64 {
+            self.media_pos_ms = 0.0;
+        }
+
+        (dirty, needs_resize)
+    }
+
     /// Step all springs and periodic timers.
     /// Returns `(needs_repaint, needs_host_resize)`.
     pub fn step_animations(&mut self, dt: f32) -> (bool, bool) {
+        let (showcase_dirty, showcase_resize) = if self.showcase_mode {
+            self.step_showcase(dt)
+        } else {
+            (false, false)
+        };
+
         let a = self.overlay_anim.step(dt);
         let b = self.pill_expand.step(dt);
         let c = self.dash_tab_spring.step(dt);
@@ -553,7 +766,7 @@ impl AppState {
             }
         }
 
-        let mut needs_resize = false;
+        let mut needs_resize = showcase_resize;
         if self.overlay == ActiveOverlay::None
             && self.rendered_overlay != ActiveOverlay::None
             && self.overlay_anim.value() <= 0.02
@@ -568,9 +781,7 @@ impl AppState {
             self.media_pos_ms =
                 (self.media_pos_ms + dt as f64 * 1000.0).min(self.media.duration_ms as f64);
         }
-        if self.rendered_overlay == ActiveOverlay::Home
-            && (self.media.is_playing || self.dashboard_tab == DashboardTab::Media)
-        {
+        if self.rendered_overlay == ActiveOverlay::Home && self.media.is_playing {
             let speed = if self.media.is_playing { 4.2 } else { 1.1 };
             self.visualizer_phase = (self.visualizer_phase + dt * speed) % std::f32::consts::TAU;
             vis_dirty = true;
@@ -605,7 +816,10 @@ impl AppState {
             }
         }
 
-        (a || b || c || d || e || dock_moving || vis_dirty || timer_dirty, needs_resize)
+        (
+            a || b || c || d || e || dock_moving || vis_dirty || timer_dirty || showcase_dirty,
+            needs_resize,
+        )
     }
 
     pub fn handle_action(&mut self, action: UiAction) {
@@ -675,6 +889,14 @@ impl AppState {
             }
             UiAction::AdjustFocusMinutes(delta) => {
                 let next = (self.config.focus_minutes as i32 + delta).clamp(5, 90) as u32;
+                self.config.focus_minutes = next;
+                if !self.focus_running {
+                    self.focus_remaining_secs = next * 60;
+                }
+                self.config.save();
+            }
+            UiAction::SetFocusMinutes(mins) => {
+                let next = mins.clamp(1, 180);
                 self.config.focus_minutes = next;
                 if !self.focus_running {
                     self.focus_remaining_secs = next * 60;
@@ -758,7 +980,7 @@ impl AppState {
                 self.config.save();
             }
             UiAction::AdjustGlassOpacity(delta) => {
-                let next = (self.config.glass_opacity as i16 + delta as i16).clamp(50, 100) as u8;
+                let next = (self.config.glass_opacity as i16 + delta as i16).clamp(30, 100) as u8;
                 self.config.glass_opacity = next;
                 self.refresh_palette();
                 self.config.save();
@@ -894,10 +1116,25 @@ fn build_palette(
         system_dark,
         Some(config.accent_preset.resolve_color(wallpaper_accent)),
     );
-    let alpha = (config.glass_opacity.clamp(50, 100) as f32) / 100.0;
-    palette.surface_bg = palette.surface_bg.with_alpha(alpha);
-    palette.surface_elevated = palette
-        .surface_elevated
-        .with_alpha((alpha + 0.14).clamp(0.88, 0.97));
+    let alpha = (config.glass_opacity.clamp(30, 100) as f32) / 100.0;
+    match config.surface {
+        SurfaceStyle::Glass => {
+            // Translucent frosted glass so the live Windows 11 DWM Acrylic blur shines through cleanly.
+            palette.surface_bg = palette
+                .surface_bg
+                .with_alpha((alpha * 0.56).clamp(0.24, 0.68));
+            palette.surface_elevated = palette
+                .surface_elevated
+                .with_alpha((alpha * 0.72).clamp(0.36, 0.78));
+        }
+        SurfaceStyle::Tonal => {
+            palette.surface_bg = palette
+                .surface_bg
+                .with_alpha((alpha * 0.78).clamp(0.45, 0.86));
+            palette.surface_elevated = palette
+                .surface_elevated
+                .with_alpha((alpha * 0.90).clamp(0.62, 0.92));
+        }
+    }
     palette
 }

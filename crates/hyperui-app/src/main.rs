@@ -27,7 +27,9 @@ use hyperui_win32::tray::{
 };
 use windows::core::w;
 use windows::Win32::Foundation::{HWND, LPARAM, LRESULT, POINT, RECT, WPARAM};
-use windows::Win32::Graphics::Gdi::{GetStockObject, ScreenToClient, ValidateRect, BLACK_BRUSH, HBRUSH};
+use windows::Win32::Graphics::Gdi::{
+    GetStockObject, ScreenToClient, ValidateRect, BLACK_BRUSH, HBRUSH,
+};
 use windows::Win32::System::LibraryLoader::GetModuleHandleW;
 use windows::Win32::UI::Controls::WM_MOUSELEAVE;
 use windows::Win32::UI::Input::KeyboardAndMouse::{
@@ -105,7 +107,8 @@ fn main() {
         return;
     }
 
-    let trial_mode = args.iter().any(|a| a == "--try");
+    let showcase_mode = args.iter().any(|a| a == "--showcase");
+    let trial_mode = args.iter().any(|a| a == "--try") || showcase_mode;
 
     // If an instance is already running, open its Settings panel instead of duplicating.
     if hyperui_win32::tray::signal_existing_settings() {
@@ -122,14 +125,14 @@ fn main() {
         prev_hook(info);
     }));
 
-    if let Err(err) = run_shell(trial_mode) {
+    if let Err(err) = run_shell(trial_mode, showcase_mode) {
         hyperui_win32::appbar::emergency_unregister();
         hyperui_win32::taskbar::restore_taskbar();
         eprintln!("HyperUI startup failed: {err:?}");
     }
 }
 
-fn run_shell(trial_mode: bool) -> windows::core::Result<()> {
+fn run_shell(trial_mode: bool, showcase_mode: bool) -> windows::core::Result<()> {
     let hinstance = unsafe { GetModuleHandleW(None)? };
     let wc = WNDCLASSEXW {
         cbSize: std::mem::size_of::<WNDCLASSEXW>() as u32,
@@ -195,13 +198,15 @@ fn run_shell(trial_mode: bool) -> windows::core::Result<()> {
         )?
     };
 
-    let mut state = AppState::new(trial_mode);
+    let mut state = AppState::new(trial_mode, showcase_mode);
     let own_pid = std::process::id();
     state.windows = hyperui_win32::windows::enumerate_app_windows(own_pid);
     state.apps = hyperui_win32::apps::scan_start_menu_apps();
-    state.audio = hyperui_win32::audio::get_audio_state();
-    if let Some(clip) = hyperui_win32::clipboard::read_clipboard_text() {
-        state.record_clipboard(clip);
+    if !showcase_mode {
+        state.audio = hyperui_win32::audio::get_audio_state();
+        if let Some(clip) = hyperui_win32::clipboard::read_clipboard_text() {
+            state.record_clipboard(clip);
+        }
     }
 
     // Spawn a dedicated MTA background thread for all WinRT & WMI polling so the STA UI thread NEVER blocks or deadlocks.
@@ -237,8 +242,8 @@ fn run_shell(trial_mode: bool) -> windows::core::Result<()> {
                     } else {
                         art_seq = art_seq.wrapping_add(1);
                         let cache_id = 0x4000_0000_0000_0000u64 ^ art_seq;
-                        last_art = hyperui_win32::media::fetch_album_art(160)
-                            .map(|bmp| (cache_id, bmp));
+                        last_art =
+                            hyperui_win32::media::fetch_album_art(160).map(|bmp| (cache_id, bmp));
                     }
                 }
                 if let Ok(mut guard) = bg_state_worker.lock() {
@@ -271,7 +276,9 @@ fn run_shell(trial_mode: bool) -> windows::core::Result<()> {
     let appbar = AppBar::new();
     let tray = Some(TrayIcon::install(
         hwnd,
-        if trial_mode {
+        if showcase_mode {
+            "HyperUI (Showcase Mode)"
+        } else if trial_mode {
             "HyperUI (Trial Mode)"
         } else {
             "HyperUI"
@@ -357,7 +364,9 @@ fn backdrop_kind_for(surface: SurfaceStyle) -> BackdropKind {
 
 fn sync_appbar_reservation() {
     RUNTIME.with(|slot| {
-        let mut borrow = slot.borrow_mut();
+        let Ok(mut borrow) = slot.try_borrow_mut() else {
+            return;
+        };
         let Some(rt) = borrow.as_mut() else { return };
         let should_reserve =
             !rt.state.trial_mode && !rt.state.taskbar_restored && !rt.state.config.auto_hide;
@@ -460,7 +469,9 @@ fn sync_hotkeys(hwnd: HWND, enable: bool) {
 
 fn reposition_host_window() {
     RUNTIME.with(|slot| {
-        let mut borrow = slot.borrow_mut();
+        let Ok(mut borrow) = slot.try_borrow_mut() else {
+            return;
+        };
         let Some(rt) = borrow.as_mut() else { return };
         let mon = hyperui_win32::windows::primary_monitor();
         let dpi = hyperui_win32::windows::window_dpi(rt.hwnd);
@@ -543,7 +554,9 @@ fn sync_switcher_thumbs(rt: &mut ShellRuntime, hwnd: HWND, scale: f32) {
 
 fn paint_host_window() {
     RUNTIME.with(|slot| {
-        let mut borrow = slot.borrow_mut();
+        let Ok(mut borrow) = slot.try_borrow_mut() else {
+            return;
+        };
         let Some(rt) = borrow.as_mut() else { return };
         let hwnd = rt.hwnd;
         let (pw, ph) = hyperui_win32::windows::client_rect(hwnd);
@@ -583,7 +596,9 @@ unsafe extern "system" fn wnd_proc(
             let _ = ScreenToClient(hwnd, &mut pt);
             let mut hit_ui = false;
             RUNTIME.with(|slot| {
-                let borrow = slot.borrow();
+                let Ok(borrow) = slot.try_borrow() else {
+                    return;
+                };
                 if let Some(rt) = borrow.as_ref() {
                     let scale = hyperui_win32::windows::window_dpi(hwnd) / 96.0;
                     let logical = Point::new(pt.x as f32 / scale, pt.y as f32 / scale);
@@ -614,7 +629,9 @@ unsafe extern "system" fn wnd_proc(
             let x_px = (lparam.0 & 0xFFFF) as i16 as f32;
             let y_px = ((lparam.0 >> 16) & 0xFFFF) as i16 as f32;
             RUNTIME.with(|slot| {
-                let mut borrow = slot.borrow_mut();
+                let Ok(mut borrow) = slot.try_borrow_mut() else {
+                    return;
+                };
                 if let Some(rt) = borrow.as_mut() {
                     let scale = hyperui_win32::windows::window_dpi(hwnd) / 96.0;
                     let pt = Point::new(x_px / scale, y_px / scale);
@@ -636,7 +653,9 @@ unsafe extern "system" fn wnd_proc(
         }
         WM_MOUSELEAVE => {
             RUNTIME.with(|slot| {
-                let mut borrow = slot.borrow_mut();
+                let Ok(mut borrow) = slot.try_borrow_mut() else {
+                    return;
+                };
                 if let Some(rt) = borrow.as_mut() {
                     rt.state.cursor = Point::new(-1.0, -1.0);
                     rt.state.update_dock_hover_targets();
@@ -651,7 +670,9 @@ unsafe extern "system" fn wnd_proc(
             let mut started_drag = false;
             let mut seeked = false;
             RUNTIME.with(|slot| {
-                let mut borrow = slot.borrow_mut();
+                let Ok(mut borrow) = slot.try_borrow_mut() else {
+                    return;
+                };
                 if let Some(rt) = borrow.as_mut() {
                     let scale = hyperui_win32::windows::window_dpi(hwnd) / 96.0;
                     let pt = Point::new(x_px / scale, y_px / scale);
@@ -702,7 +723,9 @@ unsafe extern "system" fn wnd_proc(
             let mut was_dragging = false;
 
             RUNTIME.with(|slot| {
-                let mut borrow = slot.borrow_mut();
+                let Ok(mut borrow) = slot.try_borrow_mut() else {
+                    return;
+                };
                 if let Some(rt) = borrow.as_mut() {
                     if rt.state.dragging_volume_rect.take().is_some()
                         || rt.state.dragging_brightness_rect.take().is_some()
@@ -745,7 +768,9 @@ unsafe extern "system" fn wnd_proc(
                     if (rt.state.overlay != prev_overlay
                         && matches!(
                             rt.state.overlay,
-                            ActiveOverlay::Start | ActiveOverlay::Switcher | ActiveOverlay::Clipboard
+                            ActiveOverlay::Start
+                                | ActiveOverlay::Switcher
+                                | ActiveOverlay::Clipboard
                         ))
                         || (!prev_todo_active && rt.state.todo_input_active)
                     {
@@ -785,7 +810,9 @@ unsafe extern "system" fn wnd_proc(
             let y_px = ((lparam.0 >> 16) & 0xFFFF) as i16 as f32;
             let mut closed = false;
             RUNTIME.with(|slot| {
-                let mut borrow = slot.borrow_mut();
+                let Ok(mut borrow) = slot.try_borrow_mut() else {
+                    return;
+                };
                 if let Some(rt) = borrow.as_mut() {
                     let scale = hyperui_win32::windows::window_dpi(hwnd) / 96.0;
                     let pt = Point::new(x_px / scale, y_px / scale);
@@ -814,7 +841,9 @@ unsafe extern "system" fn wnd_proc(
             let _ = ScreenToClient(hwnd, &mut pt);
             let mut changed = false;
             RUNTIME.with(|slot| {
-                let mut borrow = slot.borrow_mut();
+                let Ok(mut borrow) = slot.try_borrow_mut() else {
+                    return;
+                };
                 if let Some(rt) = borrow.as_mut() {
                     let scale = hyperui_win32::windows::window_dpi(hwnd) / 96.0;
                     let logical = Point::new(pt.x as f32 / scale, pt.y as f32 / scale);
@@ -837,14 +866,16 @@ unsafe extern "system" fn wnd_proc(
         WM_CHAR => {
             let ch = char::from_u32(wparam.0 as u32);
             RUNTIME.with(|slot| {
-                let mut borrow = slot.borrow_mut();
+                let Ok(mut borrow) = slot.try_borrow_mut() else {
+                    return;
+                };
                 if let Some(rt) = borrow.as_mut() {
                     if let Some(c) = ch {
                         if !c.is_control() {
                             if rt.state.overlay == ActiveOverlay::Start {
                                 rt.state.search_query.push(c);
                             } else if rt.state.overlay == ActiveOverlay::Home
-                                && rt.state.dashboard_tab == DashboardTab::Performance
+                                && rt.state.dashboard_tab == DashboardTab::Todo
                                 && rt.state.todo_input_active
                                 && rt.state.todo_input.chars().count() < 80
                             {
@@ -861,10 +892,12 @@ unsafe extern "system" fn wnd_proc(
             let vk = wparam.0 as u16;
             let mut needs_resize = false;
             RUNTIME.with(|slot| {
-                let mut borrow = slot.borrow_mut();
+                let Ok(mut borrow) = slot.try_borrow_mut() else {
+                    return;
+                };
                 if let Some(rt) = borrow.as_mut() {
                     let typing_todo = rt.state.overlay == ActiveOverlay::Home
-                        && rt.state.dashboard_tab == DashboardTab::Performance
+                        && rt.state.dashboard_tab == DashboardTab::Todo
                         && rt.state.todo_input_active;
 
                     if typing_todo && vk == VK_ESCAPE.0 {
@@ -911,7 +944,9 @@ unsafe extern "system" fn wnd_proc(
             let id = wparam.0 as i32;
             let mut opened = false;
             RUNTIME.with(|slot| {
-                let mut borrow = slot.borrow_mut();
+                let Ok(mut borrow) = slot.try_borrow_mut() else {
+                    return;
+                };
                 if let Some(rt) = borrow.as_mut() {
                     match id {
                         HOTKEY_START => rt.state.set_overlay(ActiveOverlay::Start),
@@ -944,7 +979,9 @@ unsafe extern "system" fn wnd_proc(
             let mut needs_resize = false;
             let mut reassert_topmost = false;
             RUNTIME.with(|slot| {
-                let mut borrow = slot.borrow_mut();
+                let Ok(mut borrow) = slot.try_borrow_mut() else {
+                    return;
+                };
                 if let Some(rt) = borrow.as_mut() {
                     if wparam.0 == TIMER_ANIM_ID {
                         // Auto-hide edge detection using screen cursor coordinates.
@@ -957,17 +994,21 @@ unsafe extern "system" fn wnd_proc(
                             if pinned_open {
                                 rt.state.auto_hide_leave_at = None;
                                 rt.state.set_bar_revealed(true);
-                            } else if let Some((cx, cy)) = hyperui_win32::windows::cursor_pos_screen() {
+                            } else if let Some((cx, cy)) =
+                                hyperui_win32::windows::cursor_pos_screen()
+                            {
                                 let mon = hyperui_win32::windows::primary_monitor();
                                 let in_x = cx >= mon.x && cx < mon.x + mon.width;
                                 let scale = hyperui_win32::windows::window_dpi(hwnd) / 96.0;
-                                let bar_band = ((BAR_HEIGHT + BAR_MARGIN * 2.0) * scale).round() as i32;
+                                let bar_band =
+                                    ((BAR_HEIGHT + BAR_MARGIN * 2.0) * scale).round() as i32;
                                 let edge_trigger = 5;
-                                let (base_y, base_h) = if rt.state.trial_mode || rt.state.taskbar_restored {
-                                    (mon.work_y, mon.work_height)
-                                } else {
-                                    (mon.y, mon.height)
-                                };
+                                let (base_y, base_h) =
+                                    if rt.state.trial_mode || rt.state.taskbar_restored {
+                                        (mon.work_y, mon.work_height)
+                                    } else {
+                                        (mon.y, mon.height)
+                                    };
                                 let near_edge = in_x
                                     && match rt.state.config.bar_edge {
                                         BarEdge::Bottom => cy >= base_y + base_h - edge_trigger,
@@ -1002,30 +1043,32 @@ unsafe extern "system" fn wnd_proc(
                             needs_resize = true;
                         }
                     } else if wparam.0 == TIMER_POLL_ID {
-                        rt.state.telemetry = rt.telemetry.sample();
-                        rt.state.push_cpu_sample(rt.state.telemetry.cpu_percent);
                         rt.state.windows =
                             hyperui_win32::windows::enumerate_app_windows(rt.own_pid);
-                        if rt.state.dragging_volume_rect.is_none() {
-                            rt.state.audio = hyperui_win32::audio::get_audio_state();
-                        }
-                        if let Ok(bg) = rt.bg_state.try_lock() {
-                            rt.state.radios = bg.radios;
-                            if rt.state.dragging_brightness_rect.is_none()
-                                && rt.state.brightness_percent.is_none()
-                            {
-                                rt.state.brightness_percent = bg.brightness;
+                        if !rt.state.showcase_mode {
+                            rt.state.telemetry = rt.telemetry.sample();
+                            rt.state.push_cpu_sample(rt.state.telemetry.cpu_percent);
+                            if rt.state.dragging_volume_rect.is_none() {
+                                rt.state.audio = hyperui_win32::audio::get_audio_state();
                             }
-                            let art_clone = if bg.media_art_key != rt.state.media_art_key {
-                                bg.media_art.clone()
-                            } else {
-                                None
-                            };
-                            rt.state.apply_bg_media(
-                                bg.media.clone(),
-                                art_clone,
-                                &bg.media_art_key,
-                            );
+                            if let Ok(bg) = rt.bg_state.try_lock() {
+                                rt.state.radios = bg.radios;
+                                if rt.state.dragging_brightness_rect.is_none()
+                                    && rt.state.brightness_percent.is_none()
+                                {
+                                    rt.state.brightness_percent = bg.brightness;
+                                }
+                                let art_clone = if bg.media_art_key != rt.state.media_art_key {
+                                    bg.media_art.clone()
+                                } else {
+                                    None
+                                };
+                                rt.state.apply_bg_media(
+                                    bg.media.clone(),
+                                    art_clone,
+                                    &bg.media_art_key,
+                                );
+                            }
                         }
                         repaint = true;
                     } else if wparam.0 == TIMER_TASKBAR_ID
@@ -1069,7 +1112,9 @@ unsafe extern "system" fn wnd_proc(
         }
         WM_HYPERUI_SHOW_SETTINGS => {
             RUNTIME.with(|slot| {
-                let mut borrow = slot.borrow_mut();
+                let Ok(mut borrow) = slot.try_borrow_mut() else {
+                    return;
+                };
                 if let Some(rt) = borrow.as_mut() {
                     rt.state.set_overlay(ActiveOverlay::Settings);
                 }

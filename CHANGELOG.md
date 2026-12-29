@@ -1,5 +1,15 @@
 # Changelog
 
+## 0.1.8 — Curved Liquid-Glass Bar, Redesigned Panels & Showcase Mode
+
+- **Curved floating liquid-glass bar**: Unified single capsule with a smooth raised center dock bump (`BarBump` / `liquid_bar`), circular glass dock orbs with golden Start glyph, active window halo rings, narrow-screen dock capping, recessed CPU sparkline and Now Playing wells, and a right-aligned date/time pill.
+- **Redesigned Quick Settings, Home & Start panels**:
+  - **Quick Settings**: 2×2 tinted status tiles (Wi-Fi, Bluetooth, Audio, Power), warm-gold Brightness and accent Volume pill sliders, 2×4 round quick toggles, and a battery-ring footer with Lock, Settings, and Power.
+  - **Home**: Greeting/date header with CPU chip, media card with animated waveform, transport controls, seek bar, and timestamps, focus timer with `5 min` / `15 min` / `Focus 25` presets, `Stash` / `To do` / `Windows` tabs, and a date tile with CPU/RAM/Uptime stats.
+  - **Start**: Glass search pill with inline calculator, `PINNED` and `ALL APPS` 4-column tile grids, and a user profile footer.
+- **Animated `--showcase` mode**: Added a non-persistent demo choreography (`--showcase`) that runs in trial mode and cycles through dock magnification, Quick Settings sliders, Home tabs, Start search/calculator, and a Light mode preview.
+- **Responsiveness & glass refinements**: Moved `ShellExecuteW` app and URI launches onto background STA threads, guarded `wnd_proc` borrows with `try_borrow` / `try_borrow_mut` to prevent re-entrancy panics, and refined translucent Acrylic/Mica glass opacity (`30%`–`100%`).
+
 ## 0.1.7 — Consistent HyperUI App Icon Across All Window Classes
 
 - **Removed `IDI_APPLICATION` fallback**: Eliminated the generic Windows default icon fallback so HyperUI consistently displays its embedded custom icon.

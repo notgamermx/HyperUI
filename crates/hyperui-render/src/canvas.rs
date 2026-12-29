@@ -7,17 +7,21 @@ use windows::core::{Result, HSTRING, PCWSTR};
 use windows::Foundation::Numerics::Matrix3x2;
 use windows::Win32::Foundation::{COLORREF, HWND, POINT, RECT, SIZE};
 use windows::Win32::Graphics::Direct2D::Common::{
-    D2D1_ALPHA_MODE_PREMULTIPLIED, D2D1_COLOR_F, D2D1_GRADIENT_STOP, D2D1_PIXEL_FORMAT,
-    D2D_POINT_2F, D2D_RECT_F, D2D_SIZE_U,
+    D2D1_ALPHA_MODE_PREMULTIPLIED, D2D1_BEZIER_SEGMENT, D2D1_COLOR_F, D2D1_FIGURE_BEGIN_FILLED,
+    D2D1_FIGURE_END_CLOSED, D2D1_FILL_MODE_WINDING, D2D1_GRADIENT_STOP, D2D1_PIXEL_FORMAT,
+    D2D_POINT_2F, D2D_RECT_F, D2D_SIZE_F, D2D_SIZE_U,
 };
 use windows::Win32::Graphics::Direct2D::{
-    D2D1CreateFactory, ID2D1Bitmap, ID2D1DCRenderTarget, ID2D1Factory, ID2D1SolidColorBrush,
-    ID2D1StrokeStyle, D2D1_ANTIALIAS_MODE_PER_PRIMITIVE, D2D1_BITMAP_INTERPOLATION_MODE_LINEAR,
+    D2D1CreateFactory, ID2D1Bitmap, ID2D1DCRenderTarget, ID2D1Factory, ID2D1LinearGradientBrush,
+    ID2D1PathGeometry, ID2D1SolidColorBrush, ID2D1StrokeStyle, D2D1_ANTIALIAS_MODE_PER_PRIMITIVE,
+    D2D1_ARC_SEGMENT, D2D1_ARC_SIZE_SMALL, D2D1_BITMAP_INTERPOLATION_MODE_LINEAR,
     D2D1_BITMAP_PROPERTIES, D2D1_CAP_STYLE_ROUND, D2D1_DRAW_TEXT_OPTIONS_CLIP, D2D1_ELLIPSE,
     D2D1_EXTEND_MODE_CLAMP, D2D1_FACTORY_TYPE_SINGLE_THREADED, D2D1_GAMMA_2_2,
     D2D1_LAYER_OPTIONS_NONE, D2D1_LAYER_PARAMETERS, D2D1_LINEAR_GRADIENT_BRUSH_PROPERTIES,
     D2D1_LINE_JOIN_ROUND, D2D1_RENDER_TARGET_PROPERTIES, D2D1_RENDER_TARGET_TYPE_DEFAULT,
-    D2D1_ROUNDED_RECT, D2D1_STROKE_STYLE_PROPERTIES, D2D1_TEXT_ANTIALIAS_MODE_GRAYSCALE,
+    D2D1_ROUNDED_RECT, D2D1_STROKE_STYLE_PROPERTIES, D2D1_SWEEP_DIRECTION,
+    D2D1_SWEEP_DIRECTION_CLOCKWISE, D2D1_SWEEP_DIRECTION_COUNTER_CLOCKWISE,
+    D2D1_TEXT_ANTIALIAS_MODE_GRAYSCALE,
 };
 use windows::Win32::Graphics::DirectWrite::{
     DWriteCreateFactory, IDWriteFactory, IDWriteTextFormat, DWRITE_FACTORY_TYPE_SHARED,
@@ -29,8 +33,8 @@ use windows::Win32::Graphics::DirectWrite::{
 use windows::Win32::Graphics::Dxgi::Common::DXGI_FORMAT_B8G8R8A8_UNORM;
 use windows::Win32::Graphics::Gdi::{
     CreateCompatibleDC, CreateDIBSection, DeleteDC, DeleteObject, SelectObject, AC_SRC_ALPHA,
-    AC_SRC_OVER, BITMAPINFO, BITMAPINFOHEADER, BI_RGB, BLENDFUNCTION, DIB_RGB_COLORS, HBITMAP,
-    HDC, HGDIOBJ,
+    AC_SRC_OVER, BITMAPINFO, BITMAPINFOHEADER, BI_RGB, BLENDFUNCTION, DIB_RGB_COLORS, HBITMAP, HDC,
+    HGDIOBJ,
 };
 use windows::Win32::UI::WindowsAndMessaging::{GetWindowRect, UpdateLayeredWindow, ULW_ALPHA};
 
@@ -305,11 +309,34 @@ impl SurfaceRenderer {
         unsafe {
             let _ = GetWindowRect(hwnd, &mut win_rect);
         }
-        self.draw_at(hwnd, win_rect.left, win_rect.top, width_px, height_px, dpi, f)
+        self.draw_at(
+            hwnd,
+            win_rect.left,
+            win_rect.top,
+            width_px,
+            height_px,
+            dpi,
+            f,
+        )
     }
 }
 
 /// Immediate-mode drawing surface passed to UI views.
+/// Shape of the raised centre section of the floating bar (see [`Canvas::liquid_bar`]).
+#[derive(Debug, Clone, Copy)]
+pub struct BarBump {
+    /// Horizontal centre of the bump.
+    pub center_x: f32,
+    /// Half-width of the flat raised top section.
+    pub half_width: f32,
+    /// Horizontal length of each curved shoulder blending into the bar.
+    pub shoulder: f32,
+    /// How far the bump protrudes beyond the bar edge.
+    pub height: f32,
+    /// `true` = bump rises above the top edge, `false` = drops below the bottom edge.
+    pub upward: bool,
+}
+
 pub struct Canvas<'a> {
     d2d: &'a ID2D1Factory,
     target: &'a ID2D1DCRenderTarget,
@@ -576,7 +603,8 @@ impl<'a> Canvas<'a> {
                     .target
                     .CreateLinearGradientBrush(&props, None, &stop_col)
                 {
-                    self.target.DrawRoundedRectangle(&inset_rr, &grad, 1.25, None);
+                    self.target
+                        .DrawRoundedRectangle(&inset_rr, &grad, 1.25, None);
                 }
             }
         }
@@ -638,6 +666,216 @@ impl<'a> Canvas<'a> {
         }
     }
 
+    /// Create a linear gradient brush between two points from `(position, color)` stops.
+    pub fn linear_brush(
+        &self,
+        start: Point,
+        end: Point,
+        stops: &[(f32, Rgba)],
+    ) -> Option<ID2D1LinearGradientBrush> {
+        let d2d_stops: Vec<D2D1_GRADIENT_STOP> = stops
+            .iter()
+            .map(|(pos, c)| D2D1_GRADIENT_STOP {
+                position: *pos,
+                color: to_d2d_color(*c),
+            })
+            .collect();
+        unsafe {
+            let col = self
+                .target
+                .CreateGradientStopCollection(&d2d_stops, D2D1_GAMMA_2_2, D2D1_EXTEND_MODE_CLAMP)
+                .ok()?;
+            let props = D2D1_LINEAR_GRADIENT_BRUSH_PROPERTIES {
+                startPoint: D2D_POINT_2F {
+                    x: start.x,
+                    y: start.y,
+                },
+                endPoint: D2D_POINT_2F { x: end.x, y: end.y },
+            };
+            self.target
+                .CreateLinearGradientBrush(&props, None, &col)
+                .ok()
+        }
+    }
+
+    /// Fill a rounded rectangle with a horizontal (left → right) two-colour gradient.
+    pub fn fill_rounded_hgradient(&self, rect: Rect, radius: f32, left: Rgba, right: Rgba) {
+        let rr = D2D1_ROUNDED_RECT {
+            rect: to_d2d_rect(rect),
+            radiusX: radius,
+            radiusY: radius,
+        };
+        match self.linear_brush(
+            Point::new(rect.x, rect.y),
+            Point::new(rect.right(), rect.y),
+            &[(0.0, left), (1.0, right)],
+        ) {
+            Some(b) => unsafe { self.target.FillRoundedRectangle(&rr, &b) },
+            None => self.fill_rounded_rect(rect, radius, right),
+        }
+    }
+
+    /// Fill a rounded rectangle with a vertical (top → bottom) two-colour gradient.
+    pub fn fill_rounded_vgradient(&self, rect: Rect, radius: f32, top: Rgba, bottom: Rgba) {
+        let rr = D2D1_ROUNDED_RECT {
+            rect: to_d2d_rect(rect),
+            radiusX: radius,
+            radiusY: radius,
+        };
+        match self.linear_brush(
+            Point::new(rect.x, rect.y),
+            Point::new(rect.x, rect.bottom()),
+            &[(0.0, top), (1.0, bottom)],
+        ) {
+            Some(b) => unsafe { self.target.FillRoundedRectangle(&rr, &b) },
+            None => self.fill_rounded_rect(rect, radius, bottom),
+        }
+    }
+
+    /// Build the outline of a capsule bar with an optional smooth raised "bump" in the middle.
+    fn bar_geometry(&self, rect: Rect, bump: Option<BarBump>) -> Option<ID2D1PathGeometry> {
+        let r = rect.h * 0.5;
+        let (x0, x1, y0, y1) = (rect.x, rect.right(), rect.y, rect.bottom());
+        let up = bump.map(|b| b.upward).unwrap_or(true);
+        // Built in a frame where the bump sits on the top edge; mirrored vertically when it points down.
+        let pt = |x: f32, y: f32| D2D_POINT_2F {
+            x,
+            y: if up { y } else { y0 + y1 - y },
+        };
+        let sweep: D2D1_SWEEP_DIRECTION = if up {
+            D2D1_SWEEP_DIRECTION_CLOCKWISE
+        } else {
+            D2D1_SWEEP_DIRECTION_COUNTER_CLOCKWISE
+        };
+        let arc = |x: f32, y: f32| D2D1_ARC_SEGMENT {
+            point: pt(x, y),
+            size: D2D_SIZE_F {
+                width: r,
+                height: r,
+            },
+            rotationAngle: 0.0,
+            sweepDirection: sweep,
+            arcSize: D2D1_ARC_SIZE_SMALL,
+        };
+        unsafe {
+            let path = self.d2d.CreatePathGeometry().ok()?;
+            let sink = path.Open().ok()?;
+            sink.SetFillMode(D2D1_FILL_MODE_WINDING);
+            sink.BeginFigure(pt(x0 + r, y0), D2D1_FIGURE_BEGIN_FILLED);
+            if let Some(b) = bump {
+                let l1 = b.center_x - b.half_width;
+                let l0 = (l1 - b.shoulder).max(x0 + r);
+                let r1 = b.center_x + b.half_width;
+                let r0 = (r1 + b.shoulder).min(x1 - r);
+                let top = y0 - b.height;
+                let sh = b.shoulder;
+                sink.AddLine(pt(l0, y0));
+                sink.AddBezier(&D2D1_BEZIER_SEGMENT {
+                    point1: pt(l0 + sh * 0.55, y0),
+                    point2: pt(l1 - sh * 0.45, top),
+                    point3: pt(l1, top),
+                });
+                sink.AddLine(pt(r1, top));
+                sink.AddBezier(&D2D1_BEZIER_SEGMENT {
+                    point1: pt(r1 + sh * 0.45, top),
+                    point2: pt(r0 - sh * 0.55, y0),
+                    point3: pt(r0, y0),
+                });
+            }
+            sink.AddLine(pt(x1 - r, y0));
+            sink.AddArc(&arc(x1, y0 + r));
+            sink.AddArc(&arc(x1 - r, y1));
+            sink.AddLine(pt(x0 + r, y1));
+            sink.AddArc(&arc(x0, y0 + r));
+            sink.AddArc(&arc(x0 + r, y0));
+            sink.EndFigure(D2D1_FIGURE_END_CLOSED);
+            sink.Close().ok()?;
+            Some(path)
+        }
+    }
+
+    /// Draw the floating liquid-glass dock bar: a full capsule with a smooth raised centre bump,
+    /// feathered shadow, vertical tinted glass gradient, and a specular rim.
+    pub fn liquid_bar(
+        &self,
+        rect: Rect,
+        bump: Option<BarBump>,
+        bg: Rgba,
+        accent: Rgba,
+        is_dark: bool,
+    ) {
+        let Some(geom) = self.bar_geometry(rect, bump) else {
+            self.liquid_pill(rect, rect.h * 0.5, bg, accent, is_dark);
+            return;
+        };
+        let bump_h = bump.map(|b| b.height).unwrap_or(0.0);
+        let up = bump.map(|b| b.upward).unwrap_or(true);
+        let (top_y, bot_y) = if up {
+            (rect.y - bump_h, rect.bottom())
+        } else {
+            (rect.y, rect.bottom() + bump_h)
+        };
+
+        unsafe {
+            // 1. Feathered drop shadow (geometry re-filled with small downward offsets).
+            let mut prev = Matrix3x2::identity();
+            self.target.GetTransform(&mut prev);
+            let shadow_scale = if is_dark { 1.0 } else { 0.55 };
+            for (dy, alpha) in [(7.0f32, 0.05f32), (4.0, 0.07), (2.0, 0.10)] {
+                let mut m = prev;
+                m.M31 += dy * prev.M21;
+                m.M32 += dy * prev.M22;
+                self.target.SetTransform(&m);
+                self.set_color(Rgba::BLACK.with_alpha(alpha * shadow_scale));
+                self.target.FillGeometry(&geom, self.brush, None);
+            }
+            self.target.SetTransform(&prev);
+
+            // 2. Vertical glass gradient fill.
+            let top_tint = if is_dark {
+                bg.mix(accent, 0.16).mix(Rgba::WHITE, 0.10)
+            } else {
+                bg.mix(Rgba::WHITE, 0.30)
+            };
+            let bot_tint = if is_dark {
+                bg.mix(Rgba::BLACK, 0.30)
+            } else {
+                bg.mix(accent, 0.06)
+            };
+            match self.linear_brush(
+                Point::new(rect.x, top_y),
+                Point::new(rect.x, bot_y),
+                &[(0.0, top_tint), (0.5, bg), (1.0, bot_tint)],
+            ) {
+                Some(b) => self.target.FillGeometry(&geom, &b, None),
+                None => {
+                    self.set_color(bg);
+                    self.target.FillGeometry(&geom, self.brush, None);
+                }
+            }
+
+            // 3. Specular rim: brightest across the centre, softer towards the capsule ends.
+            let rim = if is_dark {
+                Rgba::WHITE.mix(accent, 0.22)
+            } else {
+                Rgba::WHITE.mix(accent, 0.12)
+            };
+            if let Some(b) = self.linear_brush(
+                Point::new(rect.x, rect.y),
+                Point::new(rect.right(), rect.y),
+                &[
+                    (0.0, rim.with_alpha(0.22)),
+                    (0.3, rim.with_alpha(0.42)),
+                    (0.5, Rgba::WHITE.with_alpha(0.70)),
+                    (0.7, rim.with_alpha(0.42)),
+                    (1.0, rim.with_alpha(0.22)),
+                ],
+            ) {
+                self.target.DrawGeometry(&geom, &b, 1.2, self.round_stroke);
+            }
+        }
+    }
+
     /// Draw a smooth glowing polyline sparkline for live telemetry (CPU waveform).
     pub fn draw_sparkline(&self, rect: Rect, samples: &[f32], color: Rgba) {
         if samples.len() < 2 || rect.w <= 4.0 || rect.h <= 4.0 {
@@ -675,11 +913,31 @@ impl<'a> Canvas<'a> {
             let px = die.x + die.w * t;
             let py = die.y + die.h * t;
             // Top & bottom pins
-            self.draw_line(Point::new(px, rect.y + 0.5), Point::new(px, die.y), 1.1, color);
-            self.draw_line(Point::new(px, die.bottom()), Point::new(px, rect.bottom() - 0.5), 1.1, color);
+            self.draw_line(
+                Point::new(px, rect.y + 0.5),
+                Point::new(px, die.y),
+                1.1,
+                color,
+            );
+            self.draw_line(
+                Point::new(px, die.bottom()),
+                Point::new(px, rect.bottom() - 0.5),
+                1.1,
+                color,
+            );
             // Left & right pins
-            self.draw_line(Point::new(rect.x + 0.5, py), Point::new(die.x, py), 1.1, color);
-            self.draw_line(Point::new(die.right(), py), Point::new(rect.right() - 0.5, py), 1.1, color);
+            self.draw_line(
+                Point::new(rect.x + 0.5, py),
+                Point::new(die.x, py),
+                1.1,
+                color,
+            );
+            self.draw_line(
+                Point::new(die.right(), py),
+                Point::new(rect.right() - 0.5, py),
+                1.1,
+                color,
+            );
         }
     }
 
@@ -715,8 +973,10 @@ impl<'a> Canvas<'a> {
             let alpha = 1.0 - (idx as f32) * 0.12;
             let c = color.with_alpha(color.a * alpha);
             for s in 0..steps {
-                let a0 = (start_deg + (end_deg - start_deg) * (s as f32 / steps as f32)).to_radians();
-                let a1 = (start_deg + (end_deg - start_deg) * ((s + 1) as f32 / steps as f32)).to_radians();
+                let a0 =
+                    (start_deg + (end_deg - start_deg) * (s as f32 / steps as f32)).to_radians();
+                let a1 = (start_deg + (end_deg - start_deg) * ((s + 1) as f32 / steps as f32))
+                    .to_radians();
                 let p0 = Point::new(cx + radius * a0.cos(), by + radius * a0.sin());
                 let p1 = Point::new(cx + radius * a1.cos(), by + radius * a1.sin());
                 self.draw_line(p0, p1, 1.35, c);
@@ -731,13 +991,38 @@ impl<'a> Canvas<'a> {
         // Speaker body
         self.fill_rounded_rect(Rect::new(x0, cy - 2.5, 3.2, 5.0), 0.8, color);
         // Speaker cone
-        self.draw_line(Point::new(x0 + 3.0, cy - 2.5), Point::new(x0 + 7.2, cy - 5.2), 1.5, color);
-        self.draw_line(Point::new(x0 + 7.2, cy - 5.2), Point::new(x0 + 7.2, cy + 5.2), 1.5, color);
-        self.draw_line(Point::new(x0 + 7.2, cy + 5.2), Point::new(x0 + 3.0, cy + 2.5), 1.5, color);
+        self.draw_line(
+            Point::new(x0 + 3.0, cy - 2.5),
+            Point::new(x0 + 7.2, cy - 5.2),
+            1.5,
+            color,
+        );
+        self.draw_line(
+            Point::new(x0 + 7.2, cy - 5.2),
+            Point::new(x0 + 7.2, cy + 5.2),
+            1.5,
+            color,
+        );
+        self.draw_line(
+            Point::new(x0 + 7.2, cy + 5.2),
+            Point::new(x0 + 3.0, cy + 2.5),
+            1.5,
+            color,
+        );
         if muted {
             let mx = x0 + 10.0;
-            self.draw_line(Point::new(mx, cy - 3.0), Point::new(mx + 4.5, cy + 3.0), 1.4, color);
-            self.draw_line(Point::new(mx + 4.5, cy - 3.0), Point::new(mx, cy + 3.0), 1.4, color);
+            self.draw_line(
+                Point::new(mx, cy - 3.0),
+                Point::new(mx + 4.5, cy + 3.0),
+                1.4,
+                color,
+            );
+            self.draw_line(
+                Point::new(mx + 4.5, cy - 3.0),
+                Point::new(mx, cy + 3.0),
+                1.4,
+                color,
+            );
         } else {
             for r in [3.4f32, 6.0] {
                 let steps = 6;
@@ -781,8 +1066,14 @@ impl<'a> Canvas<'a> {
         let ring_r = outer * 0.62;
         for i in 0..8 {
             let angle = (i as f32) * std::f32::consts::FRAC_PI_4;
-            let p0 = Point::new(c.x + (outer * 0.78) * angle.cos(), c.y + (outer * 0.78) * angle.sin());
-            let p1 = Point::new(c.x + (outer * 1.12) * angle.cos(), c.y + (outer * 1.12) * angle.sin());
+            let p0 = Point::new(
+                c.x + (outer * 0.78) * angle.cos(),
+                c.y + (outer * 0.78) * angle.sin(),
+            );
+            let p1 = Point::new(
+                c.x + (outer * 1.12) * angle.cos(),
+                c.y + (outer * 1.12) * angle.sin(),
+            );
             self.draw_line(p0, p1, 2.3, color);
         }
         self.stroke_circle(c, ring_r, 2.4, color);
@@ -800,8 +1091,18 @@ impl<'a> Canvas<'a> {
         self.draw_line(Point::new(x1, c.y), Point::new(x0, y_bot), 2.1, color);
         self.draw_line(Point::new(x0, y_bot), Point::new(x0, y_top), 2.1, color);
         // Inner fill stroke so the triangle looks solid and bold
-        self.draw_line(Point::new(x0 + 1.6, c.y - s * 0.35), Point::new(x1 - 2.0, c.y), 2.2, color);
-        self.draw_line(Point::new(x0 + 1.6, c.y + s * 0.35), Point::new(x1 - 2.0, c.y), 2.2, color);
+        self.draw_line(
+            Point::new(x0 + 1.6, c.y - s * 0.35),
+            Point::new(x1 - 2.0, c.y),
+            2.2,
+            color,
+        );
+        self.draw_line(
+            Point::new(x0 + 1.6, c.y + s * 0.35),
+            Point::new(x1 - 2.0, c.y),
+            2.2,
+            color,
+        );
     }
 
     /// Draw a crisp vector Pause icon (two rounded vertical bars).
@@ -810,28 +1111,76 @@ impl<'a> Canvas<'a> {
         let h = rect.h.min(rect.w) * 0.56;
         let bw = (h * 0.28).clamp(2.2, 3.4);
         let gap = bw * 1.1;
-        self.fill_rounded_rect(Rect::new(c.x - gap * 0.5 - bw, c.y - h * 0.5, bw, h), bw * 0.45, color);
-        self.fill_rounded_rect(Rect::new(c.x + gap * 0.5, c.y - h * 0.5, bw, h), bw * 0.45, color);
+        self.fill_rounded_rect(
+            Rect::new(c.x - gap * 0.5 - bw, c.y - h * 0.5, bw, h),
+            bw * 0.45,
+            color,
+        );
+        self.fill_rounded_rect(
+            Rect::new(c.x + gap * 0.5, c.y - h * 0.5, bw, h),
+            bw * 0.45,
+            color,
+        );
     }
 
     /// Draw a crisp vector Previous-track icon.
     pub fn draw_prev_icon(&self, rect: Rect, color: Rgba) {
         let c = rect.center();
         let s = rect.w.min(rect.h) * 0.28;
-        self.draw_line(Point::new(c.x - s * 1.15, c.y - s * 0.85), Point::new(c.x - s * 1.15, c.y + s * 0.85), 1.8, color);
-        self.draw_line(Point::new(c.x + s * 0.95, c.y - s * 0.85), Point::new(c.x - s * 0.55, c.y), 1.8, color);
-        self.draw_line(Point::new(c.x - s * 0.55, c.y), Point::new(c.x + s * 0.95, c.y + s * 0.85), 1.8, color);
-        self.draw_line(Point::new(c.x + s * 0.95, c.y - s * 0.85), Point::new(c.x + s * 0.95, c.y + s * 0.85), 1.8, color);
+        self.draw_line(
+            Point::new(c.x - s * 1.15, c.y - s * 0.85),
+            Point::new(c.x - s * 1.15, c.y + s * 0.85),
+            1.8,
+            color,
+        );
+        self.draw_line(
+            Point::new(c.x + s * 0.95, c.y - s * 0.85),
+            Point::new(c.x - s * 0.55, c.y),
+            1.8,
+            color,
+        );
+        self.draw_line(
+            Point::new(c.x - s * 0.55, c.y),
+            Point::new(c.x + s * 0.95, c.y + s * 0.85),
+            1.8,
+            color,
+        );
+        self.draw_line(
+            Point::new(c.x + s * 0.95, c.y - s * 0.85),
+            Point::new(c.x + s * 0.95, c.y + s * 0.85),
+            1.8,
+            color,
+        );
     }
 
     /// Draw a crisp vector Next-track icon.
     pub fn draw_next_icon(&self, rect: Rect, color: Rgba) {
         let c = rect.center();
         let s = rect.w.min(rect.h) * 0.28;
-        self.draw_line(Point::new(c.x + s * 1.15, c.y - s * 0.85), Point::new(c.x + s * 1.15, c.y + s * 0.85), 1.8, color);
-        self.draw_line(Point::new(c.x - s * 0.95, c.y - s * 0.85), Point::new(c.x + s * 0.55, c.y), 1.8, color);
-        self.draw_line(Point::new(c.x + s * 0.55, c.y), Point::new(c.x - s * 0.95, c.y + s * 0.85), 1.8, color);
-        self.draw_line(Point::new(c.x - s * 0.95, c.y - s * 0.85), Point::new(c.x - s * 0.95, c.y + s * 0.85), 1.8, color);
+        self.draw_line(
+            Point::new(c.x + s * 1.15, c.y - s * 0.85),
+            Point::new(c.x + s * 1.15, c.y + s * 0.85),
+            1.8,
+            color,
+        );
+        self.draw_line(
+            Point::new(c.x - s * 0.95, c.y - s * 0.85),
+            Point::new(c.x + s * 0.55, c.y),
+            1.8,
+            color,
+        );
+        self.draw_line(
+            Point::new(c.x + s * 0.55, c.y),
+            Point::new(c.x - s * 0.95, c.y + s * 0.85),
+            1.8,
+            color,
+        );
+        self.draw_line(
+            Point::new(c.x - s * 0.95, c.y - s * 0.85),
+            Point::new(c.x - s * 0.95, c.y + s * 0.85),
+            1.8,
+            color,
+        );
     }
 
     /// Draw a crisp vector music note icon (no emoji substitution).
@@ -842,11 +1191,30 @@ impl<'a> Canvas<'a> {
         let x2 = c.x + s * 0.65;
         let y_top = c.y - s * 0.80;
         let y_bot = c.y + s * 0.55;
-        self.draw_line(Point::new(x1, y_top + 1.5), Point::new(x2, y_top - 1.5), 2.0, color);
-        self.draw_line(Point::new(x1, y_top + 1.5), Point::new(x1, y_bot), 1.6, color);
-        self.draw_line(Point::new(x2, y_top - 1.5), Point::new(x2, y_bot - 2.0), 1.6, color);
+        self.draw_line(
+            Point::new(x1, y_top + 1.5),
+            Point::new(x2, y_top - 1.5),
+            2.0,
+            color,
+        );
+        self.draw_line(
+            Point::new(x1, y_top + 1.5),
+            Point::new(x1, y_bot),
+            1.6,
+            color,
+        );
+        self.draw_line(
+            Point::new(x2, y_top - 1.5),
+            Point::new(x2, y_bot - 2.0),
+            1.6,
+            color,
+        );
         self.fill_circle(Point::new(x1 - 1.5, y_bot), (s * 0.36).max(2.0), color);
-        self.fill_circle(Point::new(x2 - 1.5, y_bot - 2.0), (s * 0.36).max(2.0), color);
+        self.fill_circle(
+            Point::new(x2 - 1.5, y_bot - 2.0),
+            (s * 0.36).max(2.0),
+            color,
+        );
     }
 
     /// Draw a crisp vector overlapping-windows icon (for Workspaces tab).
@@ -953,13 +1321,38 @@ impl<'a> Canvas<'a> {
         let c = rect.center();
         let s = rect.w.min(rect.h) * 0.40;
         // Fuselage
-        self.draw_line(Point::new(c.x - s, c.y), Point::new(c.x + s, c.y), 1.8, color);
+        self.draw_line(
+            Point::new(c.x - s, c.y),
+            Point::new(c.x + s, c.y),
+            1.8,
+            color,
+        );
         // Main wings
-        self.draw_line(Point::new(c.x + s * 0.15, c.y), Point::new(c.x - s * 0.25, c.y - s * 0.85), 1.8, color);
-        self.draw_line(Point::new(c.x + s * 0.15, c.y), Point::new(c.x - s * 0.25, c.y + s * 0.85), 1.8, color);
+        self.draw_line(
+            Point::new(c.x + s * 0.15, c.y),
+            Point::new(c.x - s * 0.25, c.y - s * 0.85),
+            1.8,
+            color,
+        );
+        self.draw_line(
+            Point::new(c.x + s * 0.15, c.y),
+            Point::new(c.x - s * 0.25, c.y + s * 0.85),
+            1.8,
+            color,
+        );
         // Tail
-        self.draw_line(Point::new(c.x - s * 0.72, c.y), Point::new(c.x - s * 0.95, c.y - s * 0.42), 1.5, color);
-        self.draw_line(Point::new(c.x - s * 0.72, c.y), Point::new(c.x - s * 0.95, c.y + s * 0.42), 1.5, color);
+        self.draw_line(
+            Point::new(c.x - s * 0.72, c.y),
+            Point::new(c.x - s * 0.95, c.y - s * 0.42),
+            1.5,
+            color,
+        );
+        self.draw_line(
+            Point::new(c.x - s * 0.72, c.y),
+            Point::new(c.x - s * 0.95, c.y + s * 0.42),
+            1.5,
+            color,
+        );
     }
 
     /// Draw a crisp vector brightness / sun-dot icon.
@@ -976,13 +1369,22 @@ impl<'a> Canvas<'a> {
     }
 
     /// Draw a circular ring progress gauge (full smooth track circle + round-capped progress arc).
-    pub fn draw_ring_gauge(&self, center: Point, radius: f32, fraction: f32, track: Rgba, fill: Rgba) {
+    pub fn draw_ring_gauge(
+        &self,
+        center: Point,
+        radius: f32,
+        fraction: f32,
+        track: Rgba,
+        fill: Rgba,
+    ) {
         self.stroke_circle(center, radius, 2.6, track);
         let segs = 48;
         let filled_segs = ((fraction.clamp(0.05, 1.0)) * segs as f32).round() as usize;
         for i in 0..filled_segs {
-            let a0 = -std::f32::consts::FRAC_PI_2 + (i as f32 / segs as f32) * std::f32::consts::TAU;
-            let a1 = -std::f32::consts::FRAC_PI_2 + ((i + 1) as f32 / segs as f32) * std::f32::consts::TAU;
+            let a0 =
+                -std::f32::consts::FRAC_PI_2 + (i as f32 / segs as f32) * std::f32::consts::TAU;
+            let a1 = -std::f32::consts::FRAC_PI_2
+                + ((i + 1) as f32 / segs as f32) * std::f32::consts::TAU;
             let p0 = Point::new(center.x + radius * a0.cos(), center.y + radius * a0.sin());
             let p1 = Point::new(center.x + radius * a1.cos(), center.y + radius * a1.sin());
             self.draw_line(p0, p1, 2.6, fill);
@@ -1013,7 +1415,8 @@ impl<'a> Canvas<'a> {
     ) {
         let bars = 40usize;
         for i in 0..bars {
-            let angle = (i as f32 / bars as f32) * std::f32::consts::TAU - std::f32::consts::FRAC_PI_2;
+            let angle =
+                (i as f32 / bars as f32) * std::f32::consts::TAU - std::f32::consts::FRAC_PI_2;
             let wave = if playing {
                 let a = ((i as f32) * 0.65 + phase * 2.0).sin() * 0.5 + 0.5;
                 let b = ((i as f32) * 1.35 - phase * 1.4).cos() * 0.5 + 0.5;
@@ -1046,7 +1449,14 @@ impl<'a> Canvas<'a> {
     }
 
     /// Draw a minimalist cute bongo-cat desk mascot that taps its paws when music is playing!
-    pub fn draw_bongo_cat(&self, rect: Rect, phase: f32, playing: bool, stroke: Rgba, accent: Rgba) {
+    pub fn draw_bongo_cat(
+        &self,
+        rect: Rect,
+        phase: f32,
+        playing: bool,
+        stroke: Rgba,
+        accent: Rgba,
+    ) {
         let cx = rect.center().x;
         let desk_y = rect.bottom() - 8.0;
         let head_r_w = (rect.w * 0.34).min(38.0);
@@ -1054,7 +1464,12 @@ impl<'a> Canvas<'a> {
         let head_y = desk_y - head_r_h * 0.78;
 
         // Soft white/light cat silhouette
-        let body = Rect::new(cx - head_r_w, head_y - head_r_h, head_r_w * 2.0, head_r_h * 1.75);
+        let body = Rect::new(
+            cx - head_r_w,
+            head_y - head_r_h,
+            head_r_w * 2.0,
+            head_r_h * 1.75,
+        );
         self.fill_rounded_rect(body, head_r_h * 0.85, Rgba::WHITE.with_alpha(0.92));
         self.stroke_rounded_rect(body, head_r_h * 0.85, 1.8, stroke);
 
@@ -1064,21 +1479,59 @@ impl<'a> Canvas<'a> {
         let l_ear_x = cx - head_r_w * 0.62;
         let r_ear_x = cx + head_r_w * 0.62;
         let ear_base_y = head_y - head_r_h * 0.72;
-        self.draw_line(Point::new(l_ear_x - ear_w * 0.4, ear_base_y), Point::new(l_ear_x - ear_w * 0.1, ear_base_y - ear_h), 1.8, stroke);
-        self.draw_line(Point::new(l_ear_x - ear_w * 0.1, ear_base_y - ear_h), Point::new(l_ear_x + ear_w * 0.5, ear_base_y), 1.8, stroke);
-        self.draw_line(Point::new(r_ear_x - ear_w * 0.5, ear_base_y), Point::new(r_ear_x + ear_w * 0.1, ear_base_y - ear_h), 1.8, stroke);
-        self.draw_line(Point::new(r_ear_x + ear_w * 0.1, ear_base_y - ear_h), Point::new(r_ear_x + ear_w * 0.4, ear_base_y), 1.8, stroke);
+        self.draw_line(
+            Point::new(l_ear_x - ear_w * 0.4, ear_base_y),
+            Point::new(l_ear_x - ear_w * 0.1, ear_base_y - ear_h),
+            1.8,
+            stroke,
+        );
+        self.draw_line(
+            Point::new(l_ear_x - ear_w * 0.1, ear_base_y - ear_h),
+            Point::new(l_ear_x + ear_w * 0.5, ear_base_y),
+            1.8,
+            stroke,
+        );
+        self.draw_line(
+            Point::new(r_ear_x - ear_w * 0.5, ear_base_y),
+            Point::new(r_ear_x + ear_w * 0.1, ear_base_y - ear_h),
+            1.8,
+            stroke,
+        );
+        self.draw_line(
+            Point::new(r_ear_x + ear_w * 0.1, ear_base_y - ear_h),
+            Point::new(r_ear_x + ear_w * 0.4, ear_base_y),
+            1.8,
+            stroke,
+        );
 
         // Eyes & tiny ":3" mouth
         let eye_y = head_y - head_r_h * 0.12;
         self.fill_circle(Point::new(cx - head_r_w * 0.30, eye_y), 2.1, stroke);
         self.fill_circle(Point::new(cx + head_r_w * 0.30, eye_y), 2.1, stroke);
         // Rosy blush
-        self.fill_circle(Point::new(cx - head_r_w * 0.44, eye_y + 4.5), 2.4, accent.with_alpha(0.45));
-        self.fill_circle(Point::new(cx + head_r_w * 0.44, eye_y + 4.5), 2.4, accent.with_alpha(0.45));
+        self.fill_circle(
+            Point::new(cx - head_r_w * 0.44, eye_y + 4.5),
+            2.4,
+            accent.with_alpha(0.45),
+        );
+        self.fill_circle(
+            Point::new(cx + head_r_w * 0.44, eye_y + 4.5),
+            2.4,
+            accent.with_alpha(0.45),
+        );
         // Cute mouth
-        self.draw_line(Point::new(cx - 3.5, eye_y + 4.5), Point::new(cx, eye_y + 6.5), 1.5, stroke);
-        self.draw_line(Point::new(cx, eye_y + 6.5), Point::new(cx + 3.5, eye_y + 4.5), 1.5, stroke);
+        self.draw_line(
+            Point::new(cx - 3.5, eye_y + 4.5),
+            Point::new(cx, eye_y + 6.5),
+            1.5,
+            stroke,
+        );
+        self.draw_line(
+            Point::new(cx, eye_y + 6.5),
+            Point::new(cx + 3.5, eye_y + 4.5),
+            1.5,
+            stroke,
+        );
 
         // Desk line
         self.draw_line(
@@ -1092,13 +1545,34 @@ impl<'a> Canvas<'a> {
         let left_up = playing && phase.sin() > 0.0;
         let right_up = playing && phase.sin() <= 0.0;
         let lp_y = if left_up { desk_y - 10.0 } else { desk_y - 3.0 };
-        let rp_y = if right_up { desk_y - 10.0 } else { desk_y - 3.0 };
-        self.fill_circle(Point::new(cx - head_r_w * 0.65, lp_y), 5.2, Rgba::WHITE.with_alpha(0.95));
-        self.fill_circle(Point::new(cx + head_r_w * 0.65, rp_y), 5.2, Rgba::WHITE.with_alpha(0.95));
+        let rp_y = if right_up {
+            desk_y - 10.0
+        } else {
+            desk_y - 3.0
+        };
+        self.fill_circle(
+            Point::new(cx - head_r_w * 0.65, lp_y),
+            5.2,
+            Rgba::WHITE.with_alpha(0.95),
+        );
+        self.fill_circle(
+            Point::new(cx + head_r_w * 0.65, rp_y),
+            5.2,
+            Rgba::WHITE.with_alpha(0.95),
+        );
         // Tiny beat tap sparks on desk
         if playing {
-            let tap_x = if left_up { cx + head_r_w * 0.65 } else { cx - head_r_w * 0.65 };
-            self.draw_line(Point::new(tap_x - 6.0, desk_y + 3.5), Point::new(tap_x + 6.0, desk_y + 3.5), 1.6, accent);
+            let tap_x = if left_up {
+                cx + head_r_w * 0.65
+            } else {
+                cx - head_r_w * 0.65
+            };
+            self.draw_line(
+                Point::new(tap_x - 6.0, desk_y + 3.5),
+                Point::new(tap_x + 6.0, desk_y + 3.5),
+                1.6,
+                accent,
+            );
         }
     }
 
